@@ -16,6 +16,7 @@ data class Group(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     val isSettled: Boolean = false,
+    val isDeleted: Boolean = false, // Task 4: Soft delete/tombstone for trip deletion
     val createdAt: Long = System.currentTimeMillis(),
     val lastEventId: String? = null // ID of the SyncEvent that last updated this group
 )

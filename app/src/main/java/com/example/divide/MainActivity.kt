@@ -21,7 +21,9 @@ import com.example.divide.ui.TripSetupScreen
 import com.example.divide.ui.theme.DivideTheme
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.database.FirebaseDatabase
-
+import com.google.firebase.database.DataSnapshot
+import com.google.firebase.database.DatabaseError
+import com.google.firebase.database.ValueEventListener
 /**
  * The main activity of the application.
  */
@@ -36,20 +38,33 @@ class MainActivity : ComponentActivity() {
             .signInAnonymously()
             .addOnSuccessListener { result ->
                 println("UID: ${result.user?.uid}")
-                val messageRef = FirebaseDatabase.getInstance( "https://divide-dac14-default-rtdb.asia-southeast1.firebasedatabase.app")
-                    .getReference("test/message")
+                println("REACHED DATABASE SECTION")
 
-                messageRef.setValue("Hello Divide!")
-                    .addOnSuccessListener {
-                        println("Firebase write successful")
+                val signalRef = FirebaseDatabase.getInstance(
+                    "https://divide-dac14-default-rtdb.asia-southeast1.firebasedatabase.app"
+                ).getReference("signals/phoneB/message")
+
+                // 1. Write signal for phone B
+                signalRef.setValue("Hello from A")
+                    .addOnSuccessListener { println("WRITE OK") }
+                    .addOnFailureListener { e -> println("WRITE FAILED: ${e.message}") }
+
+                // 2. Listen for the value
+                signalRef.addValueEventListener(object : ValueEventListener {
+                    override fun onDataChange(snapshot: DataSnapshot) {
+                        val message = snapshot.getValue(String::class.java)
+                        println("SIGNAL RECEIVED: $message")
                     }
-                    .addOnFailureListener { error ->
-                        println("Firebase write failed: ${error.message}")
+
+                    override fun onCancelled(error: DatabaseError) {
+                        println("SIGNAL ERROR: ${error.message}")
                     }
+                })
             }
             .addOnFailureListener { error ->
                 println("Auth failed: ${error.message}")
             }
+
         // Initialize the database and repository
         val database = ExpenseDatabase.getDatabase(this)
         LocalRepository.initialize(database.expenseDao())

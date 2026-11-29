@@ -87,6 +87,9 @@ class EventProcessor(
             "UPDATE_GROUP" ->
                 handleUpdateGroup(event)
 
+            "DELETE_GROUP" ->
+                handleDeleteGroup(event)
+
             "ADD_EXPENSE" ->
                 handleAddExpense(event)
 
@@ -559,6 +562,26 @@ class EventProcessor(
             event
         )
         return true
+    }
+
+    private suspend fun handleDeleteGroup(event: SyncEvent): Boolean {
+        val groupId = gson.fromJson(event.payload, String::class.java)
+        val existingGroup = dao.getGroupById(groupId)
+        if (existingGroup?.isDeleted == true) {
+            recordLosingEvent(event)
+            return false
+        }
+        if (existingGroup != null) {
+            val deletedGroup = existingGroup.copy(
+                isDeleted = true,
+                lastEventId = event.eventId
+            )
+            val users = dao.getTripWithDetailsById(groupId)?.users ?: emptyList()
+            dao.updateGroupWithSync(deletedGroup, users, event)
+            return true
+        }
+        recordLosingEvent(event)
+        return false
     }
 
     // =============================================================

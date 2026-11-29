@@ -9,10 +9,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -92,28 +94,158 @@ fun AddExpenseScreen(
     val dateFormatter = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
 
     val syncState by syncViewModel.syncState.collectAsState()
+    val discoveredUsers by syncViewModel.discoveredUsers.collectAsState()
+    val connectedParticipant by syncViewModel.connectedParticipant.collectAsState()
+    val syncError by syncViewModel.syncError.collectAsState()
+    val pendingConnection by syncViewModel.pendingConnection.collectAsState()
     var showSyncDialog by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberNearbyPermissionsLauncher(
-        onPermissionsGranted = { showSyncDialog = true }
+        onPermissionsGranted = { 
+            syncViewModel.startSearchingForFriends(tripId)
+            showSyncDialog = true 
+        }
     )
+
+    pendingConnection?.let { pending ->
+        AuthPinDialog(
+            pendingConnection = pending,
+            onAccept = { syncViewModel.acceptPendingConnection() },
+            onReject = { syncViewModel.rejectPendingConnection() }
+        )
+    }
+
+    LaunchedEffect(connectedParticipant) {
+        connectedParticipant?.let { user ->
+            LocalRepository.addUserToTrip(user)
+        }
+    }
 
     if (showSyncDialog) {
         AlertDialog(
-            onDismissRequest = { showSyncDialog = false },
-            title = { Text("Sync Trip") },
-            text = { Text("Do you want to host this trip for others to join, or join an existing host?") },
-            confirmButton = {
-                TextButton(onClick = {
-                    syncViewModel.startHosting(tripId)
-                    showSyncDialog = false
-                }) { Text("Host") }
+            onDismissRequest = { 
+                if (syncState != SyncState.CONNECTED) {
+                    syncViewModel.stopSync()
+                }
+                showSyncDialog = false 
             },
+            title = { Text("Add People to ${group.name}") },
+            text = {
+                Column {
+                    Text(
+                        "Search and connect to your friend's device to add them directly to ${group.name}.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    syncError?.let { err ->
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = err,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+
+                    when (syncState) {
+                        SyncState.DISCOVERING, SyncState.ADVERTISING -> {
+                            Column {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        if (discoveredUsers.isEmpty()) "Searching nearby devices..." else "Found ${discoveredUsers.size} device(s):",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+
+                                if (discoveredUsers.isEmpty()) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        "Make sure your friend's phone has Bluetooth and Location turned on.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    discoveredUsers.forEach { peer ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 4.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(peer.endpointName, fontWeight = FontWeight.SemiBold)
+                                            Button(onClick = { syncViewModel.inviteFriend(peer.endpointId) }) {
+                                                Text("Connect")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        SyncState.CONNECTING -> {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text("Connecting to device...", style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                        SyncState.CONNECTED -> {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Default.CheckCircle,
+                                    contentDescription = "Connected",
+                                    tint = Color.Green,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    "Connected! ${connectedParticipant?.name ?: "Friend"} joined ${group.name}.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        SyncState.IDLE, SyncState.ERROR, SyncState.DISCONNECTED -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { syncViewModel.startHosting(tripId) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Host (Share ${group.name})")
+                                }
+                                OutlinedButton(
+                                    onClick = { syncViewModel.startJoining(tripId) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Join Nearby Host")
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
             dismissButton = {
                 TextButton(onClick = {
-                    syncViewModel.startJoining(tripId)
+                    if (syncState != SyncState.CONNECTED) {
+                        syncViewModel.stopSync()
+                    }
                     showSyncDialog = false
-                }) { Text("Join") }
+                }) {
+                    Text(if (syncState == SyncState.CONNECTED) "Done" else "Close")
+                }
             }
         )
     }
@@ -188,6 +320,44 @@ fun AddExpenseScreen(
                 .padding(innerPadding)
                 .padding(16.dp)
         ) {
+            // Participants header with direct Add People action
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Trip Participants (${displayUsers.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = displayUsers.joinToString(", ") { it.name },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Button(
+                        onClick = { permissionLauncher() },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Add People", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+
             // Expense input field
             Text(if (editingExpenseId == null) "Expense Name" else "Editing Expense (Name cannot be changed)")
             TextField(

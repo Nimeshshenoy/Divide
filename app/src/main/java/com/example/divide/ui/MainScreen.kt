@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.*
@@ -51,14 +52,15 @@ fun MainScreen(
     val trips by LocalRepository.trips.collectAsState()
     val profile by LocalRepository.profile.collectAsState()
     
-    // Separate trips into Unsettled and Settled categories based on the 'group' metadata
-    val unsettled = trips.filter { !it.group.isSettled }
-    val settled = trips.filter { it.group.isSettled }
+    // Separate trips into Unsettled and Settled categories based on the 'group' metadata (filtering out soft-deleted trips)
+    val unsettled = trips.filter { !it.group.isSettled && !it.group.isDeleted }
+    val settled = trips.filter { it.group.isSettled && !it.group.isDeleted }
 
-    // Dialog State for Payments & Nearby Sync
+    // Dialog State for Payments, Nearby Sync, and Trip Deletion
     var activePayUser by remember { mutableStateOf<Pair<User, Double>?>(null) }
     var missingUpiUser by remember { mutableStateOf<User?>(null) }
     var pendingPayUser by remember { mutableStateOf<Pair<User, Double>?>(null) }
+    var tripToDelete by remember { mutableStateOf<TripWithDetails?>(null) }
     var showSyncDialog by remember { mutableStateOf(false) }
     var showNameSetupDialog by remember { mutableStateOf(false) }
     var setupNameInput by remember(profile) { mutableStateOf(if (profile.name == "Me") "" else profile.name) }
@@ -272,7 +274,8 @@ fun MainScreen(
                         tripDetails = tripDetails,
                         settlements = settlements,
                         onClick = { onTripClick(tripDetails.group.id) },
-                        onPayClick = handlePayClick
+                        onPayClick = handlePayClick,
+                        onDeleteClick = { tripToDelete = tripDetails }
                     )
                 }
                 
@@ -290,11 +293,37 @@ fun MainScreen(
                         tripDetails = tripDetails,
                         settlements = settlements,
                         onClick = { onTripClick(tripDetails.group.id) },
-                        onPayClick = handlePayClick
+                        onPayClick = handlePayClick,
+                        onDeleteClick = { tripToDelete = tripDetails }
                     )
                 }
             }
         }
+    }
+
+    // Confirmation Dialog for Soft-Deleting a Trip
+    tripToDelete?.let { trip ->
+        AlertDialog(
+            onDismissRequest = { tripToDelete = null },
+            title = { Text("Hide Trip") },
+            text = { Text("Are you sure you want to remove '${trip.group.name}' from your trips? It will be deleted from your trip list.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        LocalRepository.deleteTrip(trip.group)
+                        tripToDelete = null
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Delete Trip")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { tripToDelete = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     // First-time Profile Name Setup Dialog before launching Nearby Sync
@@ -703,7 +732,8 @@ fun TripItem(
     tripDetails: TripWithDetails,
     settlements: List<UserSettlementStatus>,
     onClick: () -> Unit,
-    onPayClick: (toUser: User, amount: Double) -> Unit
+    onPayClick: (toUser: User, amount: Double) -> Unit,
+    onDeleteClick: () -> Unit = {}
 ) {
     val group = tripDetails.group
     
@@ -744,13 +774,26 @@ fun TripItem(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                // Displays the aggregate total for the trip
-                Text(
-                    text = "₹${"%.2f".format(totalAmount)}",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Displays the aggregate total for the trip
+                    Text(
+                        text = "₹${"%.2f".format(totalAmount)}",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    IconButton(
+                        onClick = onDeleteClick,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "Delete Trip",
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(12.dp))

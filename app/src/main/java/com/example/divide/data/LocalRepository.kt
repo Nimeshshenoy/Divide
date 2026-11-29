@@ -87,6 +87,24 @@ object LocalRepository {
         }
     }
 
+    fun deleteTrip(group: Group) {
+        scope.launch {
+            val syncEvent = SyncEvent(
+                groupId = group.id,
+                authorId = profile.value.userId,
+                type = "DELETE_GROUP",
+                payload = gson.toJson(group.id)
+            )
+            val groupWithEvent = group.copy(
+                isDeleted = true,
+                lastEventId = syncEvent.eventId
+            )
+            val existingTrip = dao?.getTripWithDetailsById(group.id)
+            val users = existingTrip?.users ?: emptyList()
+            dao?.updateGroupWithSync(groupWithEvent, users, syncEvent)
+        }
+    }
+
     fun addExpense(expense: Expense) {
         scope.launch {
             val syncEvent = SyncEvent(
