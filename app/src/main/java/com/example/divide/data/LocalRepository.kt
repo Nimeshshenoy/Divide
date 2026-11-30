@@ -68,7 +68,6 @@ object LocalRepository {
             val tripWithEvent = group.copy(lastEventId = syncEvent.eventId)
             val usersWithEvent = creators.map { it.copy(lastEventId = syncEvent.eventId) }
             
-            dao?.insertLocalEventOrigin(LocalEventOrigin(syncEvent.eventId))
             dao?.insertTripWithSync(tripWithEvent, usersWithEvent, syncEvent)
         }
     }
@@ -83,7 +82,6 @@ object LocalRepository {
             )
             val groupWithEvent = group.copy(lastEventId = syncEvent.eventId)
             val usersWithEvent = users.map { it.copy(lastEventId = syncEvent.eventId) }
-            dao?.insertLocalEventOrigin(LocalEventOrigin(syncEvent.eventId))
             dao?.updateGroupWithSync(groupWithEvent, usersWithEvent, syncEvent)
         }
     }
@@ -102,7 +100,6 @@ object LocalRepository {
             )
             val existingTrip = dao?.getTripWithDetailsById(group.id)
             val users = existingTrip?.users ?: emptyList()
-            dao?.insertLocalEventOrigin(LocalEventOrigin(syncEvent.eventId))
             dao?.updateGroupWithSync(groupWithEvent, users, syncEvent)
         }
     }
@@ -116,7 +113,6 @@ object LocalRepository {
                 payload = gson.toJson(expense)
             )
             val expenseWithEvent = expense.copy(lastEventId = syncEvent.eventId)
-            dao?.insertLocalEventOrigin(LocalEventOrigin(syncEvent.eventId))
             dao?.insertExpenseWithSync(expenseWithEvent, syncEvent)
         }
     }
@@ -130,7 +126,6 @@ object LocalRepository {
                 payload = gson.toJson(expense)
             )
             val expenseWithEvent = expense.copy(lastEventId = syncEvent.eventId)
-            dao?.insertLocalEventOrigin(LocalEventOrigin(syncEvent.eventId))
             dao?.updateExpenseWithSync(expenseWithEvent, syncEvent)
         }
     }
@@ -147,7 +142,6 @@ object LocalRepository {
                 isDeleted = true,
                 lastEventId = syncEvent.eventId
             )
-            dao?.insertLocalEventOrigin(LocalEventOrigin(syncEvent.eventId))
             dao?.updateExpenseWithSync(deletedExpense, syncEvent)
         }
     }
@@ -191,7 +185,6 @@ object LocalRepository {
                     )
                     
                     val userWithEvent = updatedUser.copy(lastEventId = syncEvent.eventId)
-                    dao?.insertLocalEventOrigin(LocalEventOrigin(syncEvent.eventId))
                     dao?.updateUserWithSync(userWithEvent, syncEvent)
                 }
             }
@@ -221,7 +214,6 @@ object LocalRepository {
             )
 
             val userWithEvent = localUser.copy(lastEventId = syncEvent.eventId)
-            dao?.insertLocalEventOrigin(LocalEventOrigin(syncEvent.eventId))
             dao?.updateUserWithSync(userWithEvent, syncEvent)
         }
     }

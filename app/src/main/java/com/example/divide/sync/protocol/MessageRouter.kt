@@ -19,6 +19,7 @@ class MessageRouter(
     private val onGroupIdAdopted: ((String) -> Unit)? = null,
     private val onEventAckReceived: ((EventAckPayload) -> Unit)? = null,
     private val onEventsReceived: ((List<String>) -> Unit)? = null,
+    private val onPeerKnownEventIdsReceived: ((groupId: String, eventIds: List<String>) -> Unit)? = null,
     private val onAllTripIdsReceived: (suspend (AllTripIdsPayload) -> NetworkMessage?)? = null,
     private val onRequestMissingTripsReceived: (suspend (RequestMissingTripsPayload) -> Unit)? = null
 ) {
@@ -97,6 +98,8 @@ class MessageRouter(
                 if (!resolveGroupId(payload.groupId)) {
                     return null
                 }
+                
+                onPeerKnownEventIdsReceived?.invoke(payload.groupId, payload.eventIds)
 
                 syncProtocol
                     .createMissingEventRequest(

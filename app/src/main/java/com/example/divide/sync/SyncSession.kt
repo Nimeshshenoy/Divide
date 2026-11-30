@@ -11,6 +11,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Represents ONE active synchronization session for ONE group.
@@ -24,7 +32,7 @@ class SyncSession(
     private var lastConnectedEndpointId: String? = null
 
     private val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val acknowledgedEventIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val acknowledgedEventIds = MutableStateFlow<Set<String>>(emptySet())
     private val sharedTripIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private var liveSyncJob: Job? = null
 
@@ -66,10 +74,14 @@ class SyncSession(
                 }
             },
             onEventAckReceived = { ack ->
-                acknowledgedEventIds.addAll(ack.eventIds)
+                acknowledgedEventIds.update { it + ack.eventIds }
             },
             onEventsReceived = { eventIds ->
-                acknowledgedEventIds.addAll(eventIds)
+                acknowledgedEventIds.update { it + eventIds }
+            },
+            onPeerKnownEventIdsReceived = { groupId, eventIds ->
+                // Ensure we do not echo local events that the peer already knows
+                acknowledgedEventIds.update { it + eventIds }
             },
             onAllTripIdsReceived = { payload ->
                 val localTripIds = syncProtocol.getAllLocalTripIds().toSet()
@@ -194,24 +206,40 @@ class SyncSession(
 
             for (gId in allTripIds) {
                 launch {
-                    syncProtocol.getSyncEventsFlowForGroup(gId).collect { events ->
-                        val unackedEvents = events.filter { event ->
-                            event.eventId !in acknowledgedEventIds && syncProtocol.isLocalUser(event.authorId)
+                    val localEventsFlow = syncProtocol.getLocalSyncEventsFlowForGroup(gId)
+                    val unackedEventsFlow = combine(localEventsFlow, acknowledgedEventIds) { events, ackedIds ->
+                        events.filter { event -> event.eventId !in ackedIds }
+                    }
+                    
+                    val stateFlow = unackedEventsFlow.stateIn(this, SharingStarted.Eagerly, emptyList())
+                    
+                    var retryCount = 0
+                    var lastSentIds = emptySet<String>()
+                    
+                    while (isActive) {
+                        val currentUnacked = stateFlow.first { it.isNotEmpty() }
+                        val currentIds = currentUnacked.map { it.eventId }.toSet()
+                        
+                        if (currentIds != lastSentIds) {
+                            retryCount = 0
+                            lastSentIds = currentIds
                         }
-
-                        if (unackedEvents.isNotEmpty()) {
-                            val batchMsg = syncProtocol.createLiveEventBatchMessage(gId, unackedEvents)
-                            val sent = nearbyManager.send(endpointId, batchMsg)
-                            if (sent) {
-                                sessionScope.launch {
-                                    delay(3000L)
-                                    val stillUnacked = unackedEvents.filter { it.eventId !in acknowledgedEventIds }
-                                    if (stillUnacked.isNotEmpty() && lastConnectedEndpointId == endpointId) {
-                                        val retryMsg = syncProtocol.createLiveEventBatchMessage(gId, stillUnacked)
-                                        nearbyManager.send(endpointId, retryMsg)
-                                    }
+                        
+                        val batchMsg = syncProtocol.createLiveEventBatchMessage(gId, currentUnacked)
+                        val sent = nearbyManager.send(endpointId, batchMsg)
+                        
+                        if (sent) {
+                            val backoff = if (retryCount < 5) 3000L else 10000L
+                            retryCount++
+                            
+                            withTimeoutOrNull(backoff) {
+                                stateFlow.first { events ->
+                                    val newIds = events.map { it.eventId }.toSet()
+                                    (newIds - currentIds).isNotEmpty()
                                 }
                             }
+                        } else {
+                            delay(5000L)
                         }
                     }
                 }
@@ -226,7 +254,7 @@ class SyncSession(
             lastConnectedEndpointId = null
             liveSyncJob?.cancel()
             liveSyncJob = null
-            acknowledgedEventIds.clear()
+            acknowledgedEventIds.value = emptySet()
             sharedTripIds.clear()
             clearPendingPaymentRequest()
         }

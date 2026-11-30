@@ -28,6 +28,8 @@ class SyncProtocol(
     }
 
     fun getSyncEventsFlowForGroup(groupId: String) = dao.getSyncEventsFlowForGroup(groupId)
+    
+    fun getLocalSyncEventsFlowForGroup(groupId: String) = dao.getLocalSyncEventsFlowForGroup(groupId)
 
     suspend fun getKnownEventIds(groupId: String): List<String> = dao.getSyncEventIdsForGroup(groupId)
 

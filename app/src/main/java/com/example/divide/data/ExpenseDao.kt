@@ -85,6 +85,14 @@ interface ExpenseDao {
     @Query("SELECT * FROM sync_events WHERE groupId = :groupId ORDER BY createdAt ASC")
     fun getSyncEventsFlowForGroup(groupId: String): Flow<List<SyncEvent>>
 
+    @Query("""
+        SELECT e.* FROM sync_events e
+        INNER JOIN local_event_origins o ON e.eventId = o.eventId
+        WHERE e.groupId = :groupId
+        ORDER BY e.createdAt ASC
+    """)
+    fun getLocalSyncEventsFlowForGroup(groupId: String): Flow<List<SyncEvent>>
+
     @Query("SELECT * FROM sync_events WHERE groupId = :groupId AND type = 'ADD_TRIP' LIMIT 1")
     suspend fun getAddTripSyncEventForGroup(groupId: String): SyncEvent?
 
@@ -128,6 +136,7 @@ interface ExpenseDao {
     suspend fun updateGroupWithSync(group: Group, users: List<User>, syncEvent: SyncEvent) {
         updateGroup(group)
         users.forEach { insertUser(it) }
+        insertLocalEventOrigin(LocalEventOrigin(syncEvent.eventId))
         insertSyncEvent(syncEvent)
     }
 
@@ -138,6 +147,7 @@ interface ExpenseDao {
     suspend fun insertTripWithSync(group: Group, users: List<User>, syncEvent: SyncEvent) {
         insertGroup(group)
         users.forEach { insertUser(it) }
+        insertLocalEventOrigin(LocalEventOrigin(syncEvent.eventId))
         insertSyncEvent(syncEvent)
     }
 
@@ -147,6 +157,7 @@ interface ExpenseDao {
     @Transaction
     suspend fun insertExpenseWithSync(expense: Expense, syncEvent: SyncEvent) {
         insertExpense(expense)
+        insertLocalEventOrigin(LocalEventOrigin(syncEvent.eventId))
         insertSyncEvent(syncEvent)
     }
 
@@ -156,6 +167,7 @@ interface ExpenseDao {
     @Transaction
     suspend fun updateExpenseWithSync(expense: Expense, syncEvent: SyncEvent) {
         updateExpense(expense)
+        insertLocalEventOrigin(LocalEventOrigin(syncEvent.eventId))
         insertSyncEvent(syncEvent)
     }
 
@@ -165,6 +177,7 @@ interface ExpenseDao {
     @Transaction
     suspend fun updateUserWithSync(user: User, syncEvent: SyncEvent) {
         insertUser(user)
+        insertLocalEventOrigin(LocalEventOrigin(syncEvent.eventId))
         insertSyncEvent(syncEvent)
     }
 
