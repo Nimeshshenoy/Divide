@@ -21,6 +21,7 @@ object WebRtcManager {
     private var peerConnection: PeerConnection? = null
     private var peerConnectionFactory: PeerConnectionFactory? = null
     private var dataChannel: DataChannel? = null
+    var syncSession: WebRtcSyncSession? = null
 
     private val pendingIceCandidates = mutableListOf<IceCandidate>()
     private var remoteDescriptionSet = false
@@ -584,23 +585,6 @@ object WebRtcManager {
                 }
             })
     }
-    private fun findRemoteMemberUid(
-        snapshot: DataSnapshot
-    ): String? {
-        val myUid = FirebaseAuth.getInstance().currentUser?.uid
-            ?: return null
-
-        for (child in snapshot.children) {
-            val uid = child.key
-
-            if (uid != null && uid != myUid) {
-                return uid
-            }
-        }
-
-        return null
-    }
-
     fun createSignalingRoom(
         onRoomCreated: (String) -> Unit
     ) {
@@ -620,9 +604,7 @@ object WebRtcManager {
 
         val roomData = mapOf(
             "createdBy" to uid,
-            "members" to mapOf(
-                uid to true
-            ),
+            "host" to uid, // Explicit host to enforce 2-member limit
             "status" to "waiting"
         )
 
@@ -638,7 +620,7 @@ object WebRtcManager {
 
     fun joinSignalingRoom(
         roomId: String,
-        onJoined: (String) -> Unit,
+        onJoined: (String, String) -> Unit, // Returns roomId and hostUid
         onError: (String) -> Unit
     ) {
         val uid = FirebaseAuth.getInstance().currentUser?.uid
@@ -653,38 +635,39 @@ object WebRtcManager {
         ).reference
 
         val roomRef = database.child("rooms").child(roomId)
+        val guestRef = roomRef.child("guest")
 
-        roomRef.get()
-            .addOnSuccessListener { snapshot ->
-
-                if (!snapshot.exists()) {
-                    onError("Room does not exist")
-                    return@addOnSuccessListener
-                }
-
-                val members = snapshot.child("members")
-
-                if (members.childrenCount >= 2) {
-                    onError("Room is full")
-                    return@addOnSuccessListener
-                }
-
-                val memberRef = roomRef.child("members").child(uid)
-
-                memberRef.setValue(true)
-                    .addOnSuccessListener {
-                        Log.d("DivideWebRTC", "Joined room: $roomId")
-                        onJoined(roomId)
+        // Atomic write. Server rules (!data.exists()) ensure max 2 members and prevent TOCTOU races.
+        guestRef.setValue(uid)
+            .addOnSuccessListener {
+                Log.d("DivideWebRTC", "Joined room as guest: $roomId")
+                
+                // Now fetch the hostUid to begin syncing
+                roomRef.child("host").get().addOnSuccessListener { snapshot ->
+                    val hostUid = snapshot.getValue(String::class.java)
+                    if (hostUid != null) {
+                        onJoined(roomId, hostUid)
+                    } else {
+                        onError("Room exists but host is missing")
                     }
-                    .addOnFailureListener {
-                        onError("Failed to join room: ${it.message}")
-                    }
+                }.addOnFailureListener {
+                    onError("Failed to read host UID: ${it.message}")
+                }
             }
             .addOnFailureListener {
-                onError("Failed to read room: ${it.message}")
+                onError("Failed to join room (Room is full or invalid)")
             }
     }
-    fun startHost(roomId: String) {
+
+    fun startHost(
+        roomId: String, 
+        groupId: String, 
+        dao: com.example.divide.data.ExpenseDao,
+        eventProcessor: EventProcessor,
+        localUserId: String
+    ) {
+        syncSession?.close()
+        
         createPeerConnection(roomId, "phoneA")
         createDataChannel()
 
@@ -693,13 +676,57 @@ object WebRtcManager {
         createOffer { offerSdp ->
             publishOffer(roomId, offerSdp)
         }
+        
+        // Listen for the guest to join to know their Firebase UID
+        val guestRef = FirebaseDatabase.getInstance(
+            "https://divide-dac14-default-rtdb.asia-southeast1.firebasedatabase.app"
+        ).reference.child("rooms").child(roomId).child("guest")
+
+        guestRef.addValueEventListener(object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val guestUid = snapshot.getValue(String::class.java)
+                if (guestUid != null) {
+                    Log.d("DivideWebRTC", "Guest joined with UID: $guestUid")
+
+                    if (syncSession == null) {
+                        syncSession = WebRtcSyncSession(
+                            activeGroupId = groupId,
+                            expectedPeerUid = guestUid,
+                            localUserId = localUserId,
+                            dao = dao,
+                            eventProcessor = eventProcessor
+                        )
+                    }
+
+                    listenForIceCandidates(roomId, guestUid)
+                    guestRef.removeEventListener(this)
+                }
+            }
+            override fun onCancelled(error: DatabaseError) {
+                Log.e("DivideWebRTC", "Guest listener failed", error.toException())
+            }
+        })
 
         Log.d("DivideWebRTC", "Host started for room: $roomId")
     }
     fun startGuest(
         roomId: String,
-        hostUid: String
+        hostUid: String,
+        groupId: String,
+        dao: com.example.divide.data.ExpenseDao,
+        eventProcessor: EventProcessor,
+        localUserId: String
     ) {
+        syncSession?.close()
+        
+        syncSession = WebRtcSyncSession(
+            activeGroupId = groupId,
+            expectedPeerUid = hostUid,
+            localUserId = localUserId,
+            dao = dao,
+            eventProcessor = eventProcessor
+        )
+        
         createPeerConnection(roomId, "phoneB")
 
         listenForIceCandidates(
