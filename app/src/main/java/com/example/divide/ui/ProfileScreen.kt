@@ -1,11 +1,21 @@
 package com.example.divide.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.divide.data.LocalRepository
+import com.example.divide.ui.theme.ColorOwed
 
 /**
  * Screen to edit the local user's profile settings and UPI payment details.
@@ -20,16 +30,24 @@ fun ProfileScreen(onBack: () -> Unit) {
     var name by remember(profile) { mutableStateOf(profile.name) }
     var upiInput by remember(profile) { mutableStateOf(profile.upiId ?: "") }
 
-    // State for showing dialogs
+    // State for showing warning dialog
     var showWarning by remember { mutableStateOf(false) }
-    var showUpiDialog by remember { mutableStateOf(false) }
+
+    fun saveProfile() {
+        val trimmedName = name.trim()
+        val trimmedUpi = upiInput.trim().ifEmpty { null }
+        LocalRepository.updateProfile(newName = trimmedName, newUpiId = trimmedUpi)
+        onBack()
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Profile") },
+                title = { Text("Profile Settings") },
                 navigationIcon = {
-                    TextButton(onClick = onBack) { Text("Back") }
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
                 }
             )
         }
@@ -38,142 +56,152 @@ fun ProfileScreen(onBack: () -> Unit) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(16.dp)
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(text = "Username", style = MaterialTheme.typography.labelLarge)
-            TextField(
-                value = name,
-                onValueChange = { name = it },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                placeholder = { Text("Enter your real name") }
-            )
-            
-            Spacer(modifier = Modifier.height(16.dp))
-            
-            Button(
-                onClick = {
-                    val trimmedName = name.trim()
-                    if (trimmedName.isNotBlank() && trimmedName.lowercase() != "me") {
-                        if (profile.name != "Me" && profile.name != trimmedName) {
-                            showWarning = true
-                        } else {
-                            LocalRepository.updateProfile(trimmedName)
-                            onBack()
-                        }
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = name.trim().isNotEmpty() && name.trim().lowercase() != "me"
-            ) {
-                Text(text = "Save Profile")
-            }
-            
             Spacer(modifier = Modifier.height(12.dp))
-            
+
+            // User Initial Avatar Header
+            val initial = name.trim().firstOrNull()?.uppercase() ?: "M"
+            Box(
+                modifier = Modifier
+                    .size(80.dp)
+                    .background(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = initial,
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
             Text(
-                text = "Note: Choose a name your friends will recognize. Avoid generic names like 'Me'.",
+                text = name.ifBlank { "User" },
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+
+            Text(
+                text = "Local Profile",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            Spacer(modifier = Modifier.height(32.dp))
-            HorizontalDivider()
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(28.dp))
 
-            // Payment Details (UPI) Section
-            Text(text = "Payment Details (UPI)", style = MaterialTheme.typography.titleMedium)
-            Spacer(modifier = Modifier.height(8.dp))
-
-            if (!profile.upiId.isNullOrBlank()) {
-                Text(
-                    text = "UPI ID: ${profile.upiId}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                OutlinedButton(
-                    onClick = { showUpiDialog = true },
-                    modifier = Modifier.fillMaxWidth()
+            // Profile Fields Card Container
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp)
                 ) {
-                    Text("Edit UPI ID")
-                }
-            } else {
-                Text(
-                    text = "No UPI ID set. Add your UPI ID so friends can pay you directly via QR or UPI apps.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                Button(
-                    onClick = { showUpiDialog = true },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Set up payments")
-                }
-            }
-        }
-    }
-
-    // UPI Setup / Edit Dialog
-    if (showUpiDialog) {
-        AlertDialog(
-            onDismissRequest = { showUpiDialog = false },
-            title = { Text("Set up payments") },
-            text = {
-                Column {
                     Text(
-                        text = "Enter your personal UPI ID (VPA) to generate automatic payment QR codes for your friends.",
-                        style = MaterialTheme.typography.bodyMedium
+                        text = "Personal Info",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
                     )
+
                     Spacer(modifier = Modifier.height(16.dp))
+
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("Display Name") },
+                        placeholder = { Text("e.g. Alex, Sam, Nimesh") },
+                        leadingIcon = {
+                            Icon(Icons.Default.Person, contentDescription = null)
+                        },
+                        supportingText = {
+                            Text("Friends in your trips will see this name")
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
                     OutlinedTextField(
                         value = upiInput,
                         onValueChange = { upiInput = it },
-                        label = { Text("UPI ID") },
+                        label = { Text("UPI ID (Optional)") },
                         placeholder = { Text("e.g. nimesh@okaxis") },
+                        leadingIcon = {
+                            Icon(Icons.Default.AccountBalanceWallet, contentDescription = null)
+                        },
+                        trailingIcon = {
+                            if (upiInput.trim().isNotBlank()) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = "UPI Added",
+                                    tint = ColorOwed
+                                )
+                            }
+                        },
+                        supportingText = {
+                            Text("Allows friends to pay you directly via UPI")
+                        },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val trimmedUpi = upiInput.trim()
-                        LocalRepository.updateProfile(
-                            newName = profile.name,
-                            newUpiId = trimmedUpi.ifEmpty { null }
-                        )
-                        showUpiDialog = false
-                    }
-                ) {
-                    Text("Save UPI ID")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showUpiDialog = false }) {
-                    Text("Cancel")
-                }
             }
-        )
+
+            Spacer(modifier = Modifier.height(32.dp))
+
+            // Unified Save Action
+            val isNameValid = name.trim().isNotEmpty() && name.trim().lowercase() != "me"
+            Button(
+                onClick = {
+                    val trimmedName = name.trim()
+                    if (isNameValid) {
+                        if (profile.name != "Me" && profile.name != trimmedName) {
+                            showWarning = true
+                        } else {
+                            saveProfile()
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
+                enabled = isNameValid
+            ) {
+                Text(
+                    text = "Save Changes",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
     }
 
-    // Warning Dialog to prevent "random" renaming after initial setup
+    // Confirmation Dialog for name changes after initial setup
     if (showWarning) {
         AlertDialog(
             onDismissRequest = { showWarning = false },
-            title = { Text("Change Username?") },
+            title = { Text("Change Display Name?") },
             text = { 
-                Text("Changing your name will update your identity in all existing and future trips. " +
-                     "Friends you've already synced with will see your new name. Are you sure you want to proceed?") 
+                Text("Updating your display name will update your identity across all synced trips. Are you sure?")
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        LocalRepository.updateProfile(name.trim())
+                        saveProfile()
                         showWarning = false
-                        onBack()
                     }
                 ) {
                     Text("Yes, Change")
@@ -187,5 +215,3 @@ fun ProfileScreen(onBack: () -> Unit) {
         )
     }
 }
-
-private fun String?.isNullOrBlank(): Boolean = this == null || this.trim().isEmpty()

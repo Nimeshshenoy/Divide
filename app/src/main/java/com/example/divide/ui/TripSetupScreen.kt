@@ -1,14 +1,15 @@
 package com.example.divide.ui
 
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -103,9 +104,11 @@ fun TripSetupScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (tripId == null) "Setup Trip" else "Trip Details") },
+                title = { Text(if (tripId == null) "Create Trip" else "Trip Settings") },
                 navigationIcon = {
-                    TextButton(onClick = onBack) { Text("Back") }
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
                 }
             )
         },
@@ -115,102 +118,139 @@ fun TripSetupScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(16.dp)
+                .padding(20.dp)
         ) {
             // Field for the Trip/Group name
-            TextField(
+            OutlinedTextField(
                 value = tripName,
                 onValueChange = { tripName = it },
-                label = { Text("Trip Name (e.g. Udaipur Trip)") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
+                label = { Text("Trip Name") },
+                placeholder = { Text("e.g. Goa Trip, Team Dinner") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
             )
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(28.dp))
 
+            // Participants Header Section
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text("Participants", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        "${currentParticipants.size} people",
+                        text = "Participants",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${currentParticipants.size} member(s)",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+
                 OutlinedButton(
-                    onClick = {
-                        showAddParticipantDialog = true
-                    }
+                    onClick = { showAddParticipantDialog = true },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null)
+                    Icon(
+                        imageVector = Icons.Default.PersonAdd,
+                        contentDescription = "Add Participant",
+                        modifier = Modifier.size(18.dp)
+                    )
                     Spacer(Modifier.width(6.dp))
-                    Text("Add people")
+                    Text("Connect Device", style = MaterialTheme.typography.labelMedium)
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-            LazyColumn(modifier = Modifier.heightIn(max = 180.dp)) {
-                items(currentParticipants, key = { it.id }) { participant ->
-                    ListItem(
-                        headlineContent = { Text(participant.name) },
-                        supportingContent = {
-                            Text(if (participant.isLocalPlayer) "You" else "Trip participant")
-                        },
-                        trailingContent = {
-                            if (!participant.isLocalPlayer) {
-                                IconButton(onClick = {
-                                    currentParticipants = currentParticipants.filterNot { it.id == participant.id }
-                                }) {
-                                    Icon(Icons.Default.Close, contentDescription = "Remove participant")
+            // Participants List Card Container
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                shape = MaterialTheme.shapes.medium,
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(8.dp)
+                ) {
+                    items(currentParticipants, key = { it.id }) { participant ->
+                        val initial = participant.name.trim().firstOrNull()?.uppercase() ?: "P"
+
+                        ListItem(
+                            leadingContent = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .background(
+                                            color = if (participant.isLocalPlayer)
+                                                MaterialTheme.colorScheme.primaryContainer
+                                            else
+                                                MaterialTheme.colorScheme.secondaryContainer,
+                                            shape = CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = initial,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (participant.isLocalPlayer)
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        else
+                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
+                            },
+                            headlineContent = {
+                                Text(
+                                    text = participant.name,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            },
+                            supportingContent = {
+                                Text(
+                                    text = if (participant.isLocalPlayer) "You (Host)" else "Connected Friend",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            trailingContent = {
+                                if (!participant.isLocalPlayer) {
+                                    IconButton(onClick = {
+                                        currentParticipants = currentParticipants.filterNot { it.id == participant.id }
+                                    }) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "Remove participant",
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    }
                                 }
                             }
-                        }
-                    )
-                    HorizontalDivider()
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 8.dp))
+                    }
                 }
             }
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // Show existing expenses if viewing an existing trip
-            Text(
-                text = "Expenses",
-                style = MaterialTheme.typography.titleLarge
-            )
-            
-            val activeExpenses = remember(existingTripDetails?.expenses) {
-                existingTripDetails?.expenses?.filter { !it.isDeleted } ?: emptyList()
-            }
-            
-            LazyColumn(modifier = Modifier.weight(1f)) {
-                items(activeExpenses) { expense ->
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(text = expense.name)
-                            Text(text = "₹${expense.amount}", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-
-            // Save Action: Writes to normalized tables and logs SyncEvent
+            // Save Action
             Button(
                 onClick = {
-                    if (tripName.isNotBlank() && currentParticipants.isNotEmpty()) {
-                        val group = (existingTripDetails?.group ?: Group(id = effectiveTripId, name = tripName))
-                            .copy(id = effectiveTripId, name = tripName)
+                    val trimmedName = tripName.trim()
+                    if (trimmedName.isNotBlank() && currentParticipants.isNotEmpty()) {
+                        val group = (existingTripDetails?.group ?: Group(id = effectiveTripId, name = trimmedName))
+                            .copy(id = effectiveTripId, name = trimmedName)
                         val usersToSave = currentParticipants.map { it.copy(groupId = effectiveTripId) }
 
                         if (tripId == null) {
@@ -222,13 +262,20 @@ fun TripSetupScreen(
                         onSaveAndAddExpense(effectiveTripId)
                     } else {
                         scope.launch {
-                            snackbarHostState.showSnackbar("Please enter a trip name to save.")
+                            snackbarHostState.showSnackbar("Please enter a trip name.")
                         }
                     }
                 },
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
+                enabled = tripName.trim().isNotBlank() && currentParticipants.isNotEmpty()
             ) {
-                Text("Save and Add Expenses")
+                Text(
+                    text = if (tripId == null) "Create Trip" else "Save Changes",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     }
@@ -248,11 +295,11 @@ fun TripSetupScreen(
                 }
                 showAddParticipantDialog = false 
             },
-            title = { Text("Add Participant") },
+            title = { Text("Connect Nearby Device") },
             text = {
                 Column {
                     Text(
-                        "Find and connect to your friend's device to add them to this trip.",
+                        "Connect to a friend's device via Bluetooth / Nearby sync to add them to this trip.",
                         style = MaterialTheme.typography.bodyMedium
                     )
 
@@ -341,7 +388,7 @@ fun TripSetupScreen(
                                 onClick = { permissionLauncher() },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(if (syncState == SyncState.ERROR) "Retry Nearby Search" else "Find Nearby Devices")
+                                Text(if (syncState == SyncState.ERROR) "Retry Nearby Search" else "Search Nearby Devices")
                             }
                         }
                     }
@@ -359,25 +406,5 @@ fun TripSetupScreen(
                 }
             }
         )
-    }
-}
-
-/**
- * A square slot that displays a user's name or an Add icon.
- */
-@Composable
-fun UserSlot(user: User?, onAdd: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .size(70.dp)
-            .border(1.dp, Color.Gray)
-            .clickable(enabled = user == null) { onAdd() },
-        contentAlignment = Alignment.Center
-    ) {
-        if (user != null) {
-            Text(text = user.name, style = MaterialTheme.typography.bodySmall)
-        } else {
-            Icon(Icons.Default.Add, contentDescription = "Add User")
-        }
     }
 }

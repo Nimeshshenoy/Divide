@@ -23,6 +23,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import com.example.divide.ui.theme.EmeraldPrimary
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Error
+import com.example.divide.ui.theme.ColorOwed
+import com.example.divide.ui.theme.ColorOwes
+import com.example.divide.ui.theme.ColorSettled
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -128,29 +137,6 @@ fun MainScreen(
         }
     }
 
-    val handlePayClick: (User, Double) -> Unit = { user, amount ->
-        pendingPayUser = user to amount
-        val isConnected = syncState == SyncState.CONNECTED
-        var liveRequested = false
-
-        if (isConnected && syncViewModel != null) {
-            liveRequested = syncViewModel.requestLivePaymentInfo(
-                targetPayeeUserId = user.id,
-                amountRupees = amount
-            )
-        }
-
-        // Offline / disconnected fallback
-        if (!liveRequested) {
-            if (!user.upiId.isNullOrBlank()) {
-                activePayUser = user to amount
-            } else {
-                missingUpiUser = user
-            }
-            pendingPayUser = null
-        }
-    }
-
     if (syncState == SyncState.DISCONNECTED) {
         ConnectionLostDialog(
             onReconnect = {
@@ -169,19 +155,19 @@ fun MainScreen(
                 title = { Text("Divide") },
                 actions = {
                     val indicatorColor = when (syncState) {
-                        SyncState.CONNECTED -> Color.Green
+                        SyncState.CONNECTED -> EmeraldPrimary
                         SyncState.DISCONNECTED -> Color(0xFFFFA000)
                         SyncState.ERROR -> Color.Red
                         else -> Color.Gray
                     }
-                    val labelText = when (syncState) {
-                        SyncState.IDLE -> "Sync"
-                        SyncState.ADVERTISING -> "Hosting"
-                        SyncState.DISCOVERING -> "Searching"
-                        SyncState.CONNECTING -> "Connecting"
-                        SyncState.CONNECTED -> "Connected"
-                        SyncState.DISCONNECTED -> "Connection lost"
-                        SyncState.ERROR -> "Sync error"
+                    val (labelText, icon) = when (syncState) {
+                        SyncState.IDLE -> "Sync" to Icons.Default.Sync
+                        SyncState.ADVERTISING -> "Hosting" to Icons.Default.CloudSync
+                        SyncState.DISCOVERING -> "Searching" to Icons.Default.CloudSync
+                        SyncState.CONNECTING -> "Connecting" to Icons.Default.CloudSync
+                        SyncState.CONNECTED -> "Connected" to Icons.Default.CloudSync
+                        SyncState.DISCONNECTED -> "Connection lost" to Icons.Default.CloudOff
+                        SyncState.ERROR -> "Sync error" to Icons.Default.Error
                     }
                     TextButton(onClick = {
                         if (syncState == SyncState.IDLE || syncState == SyncState.DISCONNECTED) {
@@ -190,22 +176,17 @@ fun MainScreen(
                             syncViewModel?.stopSync()
                         }
                     }) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .background(color = indicatorColor, shape = CircleShape)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
                         Icon(
-                            imageVector = if (syncState == SyncState.IDLE || syncState == SyncState.DISCONNECTED) Icons.Default.Sync else Icons.Default.Close,
+                            imageVector = icon,
                             contentDescription = "Sync",
-                            tint = if (syncState == SyncState.CONNECTED) Color.Green else LocalContentColor.current,
+                            tint = indicatorColor,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = labelText,
-                            color = if (syncState == SyncState.CONNECTED) Color.Green else LocalContentColor.current
+                            style = MaterialTheme.typography.labelLarge,
+                            color = indicatorColor
                         )
                     }
                     IconButton(onClick = onProfileClick) {
@@ -261,6 +242,41 @@ fun MainScreen(
 
             Spacer(modifier = Modifier.height(32.dp))
 
+            if (trips.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "No trips",
+                            modifier = Modifier
+                                .size(72.dp)
+                                .padding(bottom = 16.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        )
+                        Text(
+                            text = "No trips yet",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Create a trip or join a nearby one to start splitting expenses.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            } else {
+
             LazyColumn(modifier = Modifier.fillMaxSize()) {
                 // Section for trips where payments are still pending
                 item {
@@ -274,7 +290,6 @@ fun MainScreen(
                         tripDetails = tripDetails,
                         settlements = settlements,
                         onClick = { onTripClick(tripDetails.group.id) },
-                        onPayClick = handlePayClick,
                         onDeleteClick = { tripToDelete = tripDetails }
                     )
                 }
@@ -293,10 +308,10 @@ fun MainScreen(
                         tripDetails = tripDetails,
                         settlements = settlements,
                         onClick = { onTripClick(tripDetails.group.id) },
-                        onPayClick = handlePayClick,
                         onDeleteClick = { tripToDelete = tripDetails }
                     )
                 }
+            }
             }
         }
     }
@@ -385,7 +400,7 @@ fun MainScreen(
                 Column {
                     when (syncState) {
                         SyncState.IDLE -> {
-                            Text("Choose Host to share your trip with nearby friends, Join to discover a nearby host, or Simulate to test with 1 phone.")
+                            Text("Choose Host to share your trip with nearby friends, Join to discover a nearby host.")
                         }
                         SyncState.DISCOVERING, SyncState.ADVERTISING -> {
                             Column {
@@ -732,7 +747,6 @@ fun TripItem(
     tripDetails: TripWithDetails,
     settlements: List<UserSettlementStatus>,
     onClick: () -> Unit,
-    onPayClick: (toUser: User, amount: Double) -> Unit,
     onDeleteClick: () -> Unit = {}
 ) {
     val group = tripDetails.group
@@ -743,18 +757,31 @@ fun TripItem(
     // UI formatting for the date
     val dateFormatter = remember { SimpleDateFormat("dd/MM/yy", Locale.getDefault()) }
     val formattedDate = dateFormatter.format(Date(group.createdAt))
+
+    val memberCount = tripDetails.users.size
     
-    // Show who created the trip (identifying by local player flag)
-    val creatorName = tripDetails.users.firstOrNull { it.isLocalPlayer }?.name 
-        ?: tripDetails.users.firstOrNull()?.name 
-        ?: "Unknown"
+    // Calculate aggregate settlement for the local user across all participants
+    var totalOwedToLocal = 0.0
+    var totalLocalOwes = 0.0
+    
+    settlements.forEach { settlement ->
+        when (settlement) {
+            is UserSettlementStatus.Owed -> totalOwedToLocal += settlement.amountRupees
+            is UserSettlementStatus.Owes -> totalLocalOwes += settlement.amountRupees
+            is UserSettlementStatus.SettledUp -> {} // No change
+        }
+    }
+    
+    val netBalance = totalOwedToLocal - totalLocalOwes
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 8.dp)
             .clickable { onClick() },
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(
             modifier = Modifier
@@ -767,83 +794,79 @@ fun TripItem(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(text = group.name, style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = "created on $formattedDate by $creatorName",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    // Displays the aggregate total for the trip
-                    Text(
-                        text = "₹${"%.2f".format(totalAmount)}",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    IconButton(
-                        onClick = onDeleteClick,
-                        modifier = Modifier.size(32.dp)
-                    ) {
+                    Text(text = group.name, style = MaterialTheme.typography.titleLarge)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = Icons.Default.Delete,
-                            contentDescription = "Delete Trip",
-                            tint = MaterialTheme.colorScheme.error
+                            imageVector = Icons.Default.Person,
+                            contentDescription = "Members",
+                            modifier = Modifier.size(14.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "$memberCount members",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = " • $formattedDate",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
+                IconButton(
+                    onClick = onDeleteClick,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = "Delete Trip",
+                        tint = MaterialTheme.colorScheme.error
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-            // Settlements breakdown sub-section
-            Column(modifier = Modifier.fillMaxWidth()) {
-                settlements.forEach { settlement ->
-                    when (settlement) {
-                        is UserSettlementStatus.Owes -> {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 2.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "You owe ${settlement.toUser.name} ₹${"%.2f".format(settlement.amountRupees)}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                OutlinedButton(
-                                    onClick = { onPayClick(settlement.toUser, settlement.amountRupees) },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                    modifier = Modifier.height(32.dp)
-                                ) {
-                                    Text("Pay ${settlement.toUser.name}", style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
-                        }
-                        is UserSettlementStatus.Owed -> {
-                            Text(
-                                text = "${settlement.fromUser.name} owes You ₹${"%.2f".format(settlement.amountRupees)}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(vertical = 2.dp)
-                            )
-                        }
-                        is UserSettlementStatus.SettledUp -> {
-                            Text(
-                                text = "You are settled up",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.outline,
-                                modifier = Modifier.padding(vertical = 2.dp)
-                            )
-                        }
-                    }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom
+            ) {
+                Column {
+                    Text(
+                        text = "Total Trip Cost",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "₹${"%.2f".format(totalAmount)}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                
+                // Settlement Summary Badge
+                val (badgeText, badgeColor, badgeBg) = when {
+                    netBalance > 0.01 -> Triple("You are owed ₹${"%.2f".format(netBalance)}", ColorOwed, ColorOwed.copy(alpha = 0.1f))
+                    netBalance < -0.01 -> Triple("You owe ₹${"%.2f".format(-netBalance)}", ColorOwes, ColorOwes.copy(alpha = 0.1f))
+                    else -> Triple("Settled Up", ColorSettled, ColorSettled.copy(alpha = 0.1f))
+                }
+                
+                Box(
+                    modifier = Modifier
+                        .background(color = badgeBg, shape = MaterialTheme.shapes.small)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = badgeColor
+                    )
                 }
             }
         }
