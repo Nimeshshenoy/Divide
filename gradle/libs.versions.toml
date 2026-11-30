@@ -16,6 +16,7 @@ playServicesNearby = "19.3.0"
 zxing = "3.5.4"
 googleServices = "4.6.0"
 firebaseBom = "33.10.0"
+webrtc = "150.7871.09"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -44,7 +45,7 @@ firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.r
 firebase-analytics = { group = "com.google.firebase", name = "firebase-analytics" }
 firebase-database = { group = "com.google.firebase", name = "firebase-database" }
 firebase-auth = { group = "com.google.firebase", name = "firebase-auth" }
-
+webrtc = { group = "io.github.webrtc-sdk", name = "android", version.ref = "webrtc" }
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

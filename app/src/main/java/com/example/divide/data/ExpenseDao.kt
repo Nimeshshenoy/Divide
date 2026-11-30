@@ -167,4 +167,30 @@ interface ExpenseDao {
         insertUser(user)
         insertSyncEvent(syncEvent)
     }
+
+    // --- LOCAL ORIGIN & WEBRTC ACK OPERATIONS ---
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertLocalEventOrigin(origin: LocalEventOrigin)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM local_event_origins WHERE eventId = :eventId)")
+    suspend fun isLocalEventOrigin(eventId: String): Boolean
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertWebRtcAck(ack: WebRtcEventAck)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM webrtc_event_acks WHERE eventId = :eventId AND peerUid = :peerUid)")
+    suspend fun isWebRtcAcked(eventId: String, peerUid: String): Boolean
+
+    @Query("""
+        SELECT e.* FROM sync_events e
+        INNER JOIN local_event_origins o ON e.eventId = o.eventId
+        WHERE e.groupId = :groupId
+        AND NOT EXISTS (
+            SELECT 1 FROM webrtc_event_acks a 
+            WHERE a.eventId = e.eventId AND a.peerUid = :peerUid
+        )
+        ORDER BY e.createdAt ASC
+    """)
+    suspend fun getUnackedLocalWebRtcEvents(groupId: String, peerUid: String): List<SyncEvent>
 }

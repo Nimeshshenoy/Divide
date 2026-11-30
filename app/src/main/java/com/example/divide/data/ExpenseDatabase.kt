@@ -14,9 +14,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         User::class,
         Expense::class,
         SyncEvent::class,
-        Profile::class
+        Profile::class,
+        LocalEventOrigin::class,
+        WebRtcEventAck::class
     ],
-    version = 12, // Bumped for isDeleted field in Group
+    version = 13, // Bumped for local_event_origins and webrtc_event_acks
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -39,6 +41,13 @@ abstract class ExpenseDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `local_event_origins` (`eventId` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`eventId`))")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `webrtc_event_acks` (`eventId` TEXT NOT NULL, `peerUid` TEXT NOT NULL, `groupId` TEXT NOT NULL, `ackedAt` INTEGER NOT NULL, PRIMARY KEY(`eventId`, `peerUid`))")
+            }
+        }
+
         fun getDatabase(context: Context): ExpenseDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -46,7 +55,7 @@ abstract class ExpenseDatabase : RoomDatabase() {
                     ExpenseDatabase::class.java,
                     "expense_database"
                 )
-                    .addMigrations(MIGRATION_10_11, MIGRATION_11_12)
+                    .addMigrations(MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                 INSTANCE = instance

@@ -77,3 +77,25 @@ data class SyncEvent(
     val createdAt: Long = System.currentTimeMillis(),
     val signature: String? = null // Reserved for future cryptographic security
 )
+
+/**
+ * Tracks events that originated on this specific local device,
+ * distinguishing local device creation from authorId.
+ */
+@Entity(tableName = "local_event_origins")
+data class LocalEventOrigin(
+    @PrimaryKey
+    val eventId: String,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+/**
+ * Tracks persistent acknowledgements for WebRTC event delivery per peer.
+ */
+@Entity(tableName = "webrtc_event_acks", primaryKeys = ["eventId", "peerUid"])
+data class WebRtcEventAck(
+    val eventId: String,
+    val peerUid: String,
+    val groupId: String,
+    val ackedAt: Long = System.currentTimeMillis()
+)

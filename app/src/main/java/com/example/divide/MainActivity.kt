@@ -24,6 +24,8 @@ import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.ValueEventListener
+import com.example.divide.sync.WebRtcManager
+
 /**
  * The main activity of the application.
  */
@@ -33,6 +35,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        WebRtcManager.initialize(this)
 
         FirebaseAuth.getInstance()
             .signInAnonymously()
