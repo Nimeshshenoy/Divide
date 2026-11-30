@@ -1,0 +1,14 @@
+{
+  "name": "divide-firebase-tests",
+  "version": "1.0.0",
+  "description": "Firebase Security Rules Tests for Divide",
+  "scripts": {
+    "test": "mocha test.js"
+  },
+  "dependencies": {
+    "@firebase/rules-unit-testing": "^3.0.0",
+    "firebase": "^10.0.0",
+    "firebase-tools": "^15.37.0",
+    "mocha": "^10.0.0"
+  }
+}

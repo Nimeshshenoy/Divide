@@ -28,6 +28,18 @@ object WebRtcManager {
     private var currentRoomId: String? = null
     private var currentPhoneRole: String? = null
 
+    private var offerRef: com.google.firebase.database.DatabaseReference? = null
+    private var offerListener: ValueEventListener? = null
+
+    private var answerRef: com.google.firebase.database.DatabaseReference? = null
+    private var answerListener: ValueEventListener? = null
+
+    private var iceRef: com.google.firebase.database.DatabaseReference? = null
+    private var iceListener: ChildEventListener? = null
+
+    private var guestRef: com.google.firebase.database.DatabaseReference? = null
+    private var guestListener: ValueEventListener? = null
+
     fun initialize(context: Context) {
         if (peerConnectionFactory != null) return
 
@@ -42,6 +54,43 @@ object WebRtcManager {
                 .createPeerConnectionFactory()
 
         Log.d("DivideWebRTC", "PeerConnectionFactory initialized")
+    }
+
+    fun disconnect() {
+        syncSession?.close()
+        syncSession = null
+
+        dataChannel?.close()
+        dataChannel?.dispose()
+        dataChannel = null
+
+        peerConnection?.close()
+        peerConnection?.dispose()
+        peerConnection = null
+
+        remoteDescriptionSet = false
+        pendingIceCandidates.clear()
+
+        currentRoomId = null
+        currentPhoneRole = null
+
+        offerListener?.let { offerRef?.removeEventListener(it) }
+        offerListener = null
+        offerRef = null
+
+        answerListener?.let { answerRef?.removeEventListener(it) }
+        answerListener = null
+        answerRef = null
+
+        iceListener?.let { iceRef?.removeEventListener(it) }
+        iceListener = null
+        iceRef = null
+
+        guestListener?.let { guestRef?.removeEventListener(it) }
+        guestListener = null
+        guestRef = null
+
+        Log.d("DivideWebRTC", "WebRTC disconnected and resources cleaned")
     }
 
     fun createPeerConnection(
@@ -409,7 +458,9 @@ object WebRtcManager {
             createPeerConnection(roomId, "phoneB")
             listenForIceCandidates(roomId, "phoneA")
         }
-        val offerRef = FirebaseDatabase
+        if (offerListener != null) return
+
+        offerRef = FirebaseDatabase
             .getInstance(
                 "https://divide-dac14-default-rtdb.asia-southeast1.firebasedatabase.app"
             )
@@ -418,7 +469,7 @@ object WebRtcManager {
             .child(roomId)
             .child("offer")
 
-        offerRef.addValueEventListener(object : ValueEventListener {
+        offerListener = object : ValueEventListener {
 
             override fun onDataChange(snapshot: DataSnapshot) {
 
@@ -444,7 +495,8 @@ object WebRtcManager {
             override fun onCancelled(error: DatabaseError) {
                 Log.e("DivideWebRTC", "Offer listener failed", error.toException())
             }
-        })
+        }
+        offerRef?.addValueEventListener(offerListener!!)
     }
     fun publishAnswer(roomId: String, answerSdp: String) {
 
@@ -472,7 +524,9 @@ object WebRtcManager {
     }
     fun listenForAnswer(roomId: String) {
 
-        val answerRef = FirebaseDatabase
+        if (answerListener != null) return
+        
+        answerRef = FirebaseDatabase
             .getInstance(
                 "https://divide-dac14-default-rtdb.asia-southeast1.firebasedatabase.app"
             )
@@ -481,7 +535,7 @@ object WebRtcManager {
             .child(roomId)
             .child("answer")
 
-        answerRef.addValueEventListener(object : ValueEventListener {
+        answerListener = object : ValueEventListener {
 
             override fun onDataChange(snapshot: DataSnapshot) {
 
@@ -498,7 +552,8 @@ object WebRtcManager {
             override fun onCancelled(error: DatabaseError) {
                 Log.e("DivideWebRTC", "Answer listener failed", error.toException())
             }
-        })
+        }
+        answerRef?.addValueEventListener(answerListener!!)
     }
     private fun publishIceCandidate(
         roomId: String,
@@ -530,16 +585,17 @@ object WebRtcManager {
         roomId: String,
         remoteUid: String
     ) {
-        val database = FirebaseDatabase.getInstance(
+        if (iceListener != null) return
+        
+        iceRef = FirebaseDatabase.getInstance(
             "https://divide-dac14-default-rtdb.asia-southeast1.firebasedatabase.app"
         ).reference
-
-        database
             .child("rooms")
             .child(roomId)
             .child("candidates")
             .child(remoteUid)
-            .addChildEventListener(object : ChildEventListener {
+
+        iceListener = object : ChildEventListener {
 
                 override fun onChildAdded(
                     snapshot: DataSnapshot,
@@ -583,7 +639,8 @@ object WebRtcManager {
                         "ICE listener cancelled: ${error.message}"
                     )
                 }
-            })
+            }
+        iceRef?.addChildEventListener(iceListener!!)
     }
     fun createSignalingRoom(
         onRoomCreated: (String) -> Unit
@@ -678,11 +735,12 @@ object WebRtcManager {
         }
         
         // Listen for the guest to join to know their Firebase UID
-        val guestRef = FirebaseDatabase.getInstance(
+        if (guestListener != null) return
+        guestRef = FirebaseDatabase.getInstance(
             "https://divide-dac14-default-rtdb.asia-southeast1.firebasedatabase.app"
         ).reference.child("rooms").child(roomId).child("guest")
 
-        guestRef.addValueEventListener(object : ValueEventListener {
+        guestListener = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
                 val guestUid = snapshot.getValue(String::class.java)
                 if (guestUid != null) {
@@ -699,13 +757,15 @@ object WebRtcManager {
                     }
 
                     listenForIceCandidates(roomId, guestUid)
-                    guestRef.removeEventListener(this)
+                    guestListener?.let { guestRef?.removeEventListener(it) }
+                    guestListener = null
                 }
             }
             override fun onCancelled(error: DatabaseError) {
                 Log.e("DivideWebRTC", "Guest listener failed", error.toException())
             }
-        })
+        }
+        guestRef?.addValueEventListener(guestListener!!)
 
         Log.d("DivideWebRTC", "Host started for room: $roomId")
     }

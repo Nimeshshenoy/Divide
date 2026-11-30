@@ -98,11 +98,15 @@ fun AddExpenseScreen(
     val connectedParticipant by syncViewModel.connectedParticipant.collectAsState()
     val syncError by syncViewModel.syncError.collectAsState()
     val pendingConnection by syncViewModel.pendingConnection.collectAsState()
+    val webRtcRoomId by syncViewModel.webRtcRoomId.collectAsState()
     var showSyncDialog by remember { mutableStateOf(false) }
+    var joinRoomIdInput by remember { mutableStateOf("") }
+    
+    val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
 
     val permissionLauncher = rememberNearbyPermissionsLauncher(
         onPermissionsGranted = { 
-            syncViewModel.startSearchingForFriends(tripId)
+            // Removed automatic startSearchingForFriends for pure WebRTC flow
             showSyncDialog = true 
         }
     )
@@ -133,7 +137,7 @@ fun AddExpenseScreen(
             text = {
                 Column {
                     Text(
-                        "Search and connect to your friend's device to add them directly to ${group.name}.",
+                        "Share this trip using the Room ID below, or join an existing room.",
                         style = MaterialTheme.typography.bodyMedium
                     )
 
@@ -155,38 +159,34 @@ fun AddExpenseScreen(
                     }
 
                     when (syncState) {
-                        SyncState.DISCOVERING, SyncState.ADVERTISING -> {
-                            Column {
+                        SyncState.ADVERTISING -> {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                                     Spacer(modifier = Modifier.width(10.dp))
-                                    Text(
-                                        if (discoveredUsers.isEmpty()) "Searching nearby devices..." else "Found ${discoveredUsers.size} device(s):",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.Medium
-                                    )
+                                    Text("Waiting for guest...", style = MaterialTheme.typography.bodyMedium)
                                 }
-
-                                if (discoveredUsers.isEmpty()) {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        "Make sure your friend's phone has Bluetooth and Location turned on.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                } else {
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    discoveredUsers.forEach { peer ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(vertical = 4.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
+                                Spacer(modifier = Modifier.height(16.dp))
+                                webRtcRoomId?.let { roomId ->
+                                    Card(
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                                        modifier = Modifier.fillMaxWidth().padding(8.dp)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(16.dp).fillMaxWidth(),
+                                            horizontalAlignment = Alignment.CenterHorizontally
                                         ) {
-                                            Text(peer.endpointName, fontWeight = FontWeight.SemiBold)
-                                            Button(onClick = { syncViewModel.inviteFriend(peer.endpointId) }) {
-                                                Text("Connect")
+                                            Text("Room ID", style = MaterialTheme.typography.labelSmall)
+                                            Text(
+                                                text = roomId,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(vertical = 8.dp)
+                                            )
+                                            OutlinedButton(onClick = {
+                                                clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(roomId))
+                                            }) {
+                                                Text("Copy ID")
                                             }
                                         }
                                     }
@@ -197,7 +197,7 @@ fun AddExpenseScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                                 Spacer(modifier = Modifier.width(10.dp))
-                                Text("Connecting to device...", style = MaterialTheme.typography.bodyMedium)
+                                Text("Connecting to room...", style = MaterialTheme.typography.bodyMedium)
                             }
                         }
                         SyncState.CONNECTED -> {
@@ -210,7 +210,7 @@ fun AddExpenseScreen(
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(
-                                    "Connected! ${connectedParticipant?.name ?: "Friend"} joined ${group.name}.",
+                                    "Connected securely via WebRTC!",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.Bold
@@ -218,21 +218,38 @@ fun AddExpenseScreen(
                             }
                         }
                         SyncState.IDLE, SyncState.ERROR, SyncState.DISCONNECTED -> {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                                 Button(
                                     onClick = { syncViewModel.startHosting(tripId) },
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text("Host (Share ${group.name})")
+                                    Text("Create Room (Host)")
                                 }
-                                OutlinedButton(
-                                    onClick = { syncViewModel.startJoining(tripId) },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("Join Nearby Host")
+                                HorizontalDivider()
+                                Column {
+                                    OutlinedTextField(
+                                        value = joinRoomIdInput,
+                                        onValueChange = { joinRoomIdInput = it },
+                                        label = { Text("Enter Room ID") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    OutlinedButton(
+                                        onClick = { 
+                                            if (joinRoomIdInput.isNotBlank()) {
+                                                syncViewModel.joinWebRtcRoom(tripId, joinRoomIdInput.trim())
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        enabled = joinRoomIdInput.isNotBlank()
+                                    ) {
+                                        Text("Join Room")
+                                    }
                                 }
                             }
                         }
+                        else -> {}
                     }
                 }
             },
