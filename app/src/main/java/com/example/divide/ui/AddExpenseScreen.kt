@@ -105,7 +105,6 @@ fun AddExpenseScreen(
 
     val permissionLauncher = rememberNearbyPermissionsLauncher(
         onPermissionsGranted = { 
-            syncViewModel.startDualSync(tripId)
             showSyncDialog = true 
         }
     )
@@ -231,7 +230,10 @@ fun AddExpenseScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                                 Spacer(modifier = Modifier.width(10.dp))
-                                Text("Connecting to device...", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    if (webRtcRoomId != null) "Connecting to room..." else "Creating WebRTC Room...",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
                             }
                         }
                         SyncState.CONNECTED -> {

@@ -168,6 +168,25 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun attachWebRtcStateListener() {
+        com.example.divide.sync.WebRtcManager.onWebRtcStateChanged = { state ->
+            viewModelScope.launch {
+                when (state) {
+                    org.webrtc.DataChannel.State.CONNECTING -> {
+                        _syncState.value = SyncState.CONNECTING
+                    }
+                    org.webrtc.DataChannel.State.OPEN -> {
+                        _syncError.value = null
+                        _syncState.value = SyncState.CONNECTED
+                    }
+                    org.webrtc.DataChannel.State.CLOSING, org.webrtc.DataChannel.State.CLOSED -> {
+                        _syncState.value = SyncState.DISCONNECTED
+                    }
+                }
+            }
+        }
+    }
+
     fun startHosting(groupId: String) {
         _connectedParticipant.value = null
         _adoptedGroupId.value = null
@@ -175,21 +194,30 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         _webRtcRoomId.value = null
         stopSync()
         
-        _syncState.value = SyncState.ADVERTISING
+        _syncState.value = SyncState.CONNECTING
+        attachWebRtcStateListener()
 
         // WebRTC Integration for Host
-        com.example.divide.sync.WebRtcManager.createSignalingRoom { roomId ->
-            Log.d("SyncViewModel", "WebRTC Signaling room created: $roomId")
-            _webRtcRoomId.value = roomId
-            
-            com.example.divide.sync.WebRtcManager.startHost(
-                roomId = roomId,
-                groupId = groupId,
-                dao = dao,
-                eventProcessor = eventProcessor,
-                localUserId = LocalRepository.profile.value.userId
-            )
-        }
+        com.example.divide.sync.WebRtcManager.createSignalingRoom(
+            onRoomCreated = { roomId ->
+                Log.d("SyncViewModel", "WebRTC Signaling room created: $roomId")
+                _webRtcRoomId.value = roomId
+                _syncState.value = SyncState.ADVERTISING
+
+                com.example.divide.sync.WebRtcManager.startHost(
+                    roomId = roomId,
+                    groupId = groupId,
+                    dao = dao,
+                    eventProcessor = eventProcessor,
+                    localUserId = LocalRepository.profile.value.userId
+                )
+            },
+            onError = { errorMsg ->
+                Log.e("SyncViewModel", "WebRTC room creation failed: $errorMsg")
+                _syncError.value = errorMsg
+                _syncState.value = SyncState.ERROR
+            }
+        )
     }
 
     fun startJoining(groupId: String) {
@@ -211,6 +239,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         stopSync()
         
         _syncState.value = SyncState.CONNECTING
+        attachWebRtcStateListener()
 
         com.example.divide.sync.WebRtcManager.joinSignalingRoom(
             roomId = roomId,
@@ -227,11 +256,6 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
                     eventProcessor = eventProcessor,
                     localUserId = LocalRepository.profile.value.userId
                 )
-                
-                // When WebRTC connection completes, WebRtcSyncSession notifies state
-                // We fake the state update here for UI consistency if needed, 
-                // but the DataChannel observer will handle the real CONNECTED state.
-                _syncState.value = SyncState.CONNECTED
             },
             onError = { errorMsg ->
                 Log.e("SyncViewModel", "WebRTC Join failed: $errorMsg")

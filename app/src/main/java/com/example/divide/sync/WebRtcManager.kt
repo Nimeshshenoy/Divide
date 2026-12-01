@@ -22,6 +22,7 @@ object WebRtcManager {
     private var peerConnectionFactory: PeerConnectionFactory? = null
     private var dataChannel: DataChannel? = null
     var syncSession: WebRtcSyncSession? = null
+    var onWebRtcStateChanged: ((DataChannel.State) -> Unit)? = null
 
     private val pendingIceCandidates = mutableListOf<IceCandidate>()
     private var remoteDescriptionSet = false
@@ -89,6 +90,8 @@ object WebRtcManager {
         guestListener?.let { guestRef?.removeEventListener(it) }
         guestListener = null
         guestRef = null
+
+        onWebRtcStateChanged = null
 
         Log.d("DivideWebRTC", "WebRTC disconnected and resources cleaned")
     }
@@ -643,12 +646,14 @@ object WebRtcManager {
         iceRef?.addChildEventListener(iceListener!!)
     }
     fun createSignalingRoom(
-        onRoomCreated: (String) -> Unit
+        onRoomCreated: (String) -> Unit,
+        onError: (String) -> Unit
     ) {
         val uid = FirebaseAuth.getInstance().currentUser?.uid
 
         if (uid == null) {
             Log.e("DivideWebRTC", "Not authenticated")
+            onError("Not authenticated with Firebase. Please try again.")
             return
         }
 
@@ -657,7 +662,11 @@ object WebRtcManager {
         ).reference
 
         val roomRef = database.child("rooms").push()
-        val roomId = roomRef.key ?: return
+        val roomId = roomRef.key
+        if (roomId == null) {
+            onError("Failed to generate Room ID.")
+            return
+        }
 
         val roomData = mapOf(
             "createdBy" to uid,
@@ -670,8 +679,9 @@ object WebRtcManager {
                 Log.d("DivideWebRTC", "Room created: $roomId")
                 onRoomCreated(roomId)
             }
-            .addOnFailureListener {
-                Log.e("DivideWebRTC", "Failed to create room", it)
+            .addOnFailureListener { error ->
+                Log.e("DivideWebRTC", "Failed to create room", error)
+                onError("Failed to create room: ${error.message}")
             }
     }
 
@@ -752,7 +762,10 @@ object WebRtcManager {
                             expectedPeerUid = guestUid,
                             localUserId = localUserId,
                             dao = dao,
-                            eventProcessor = eventProcessor
+                            eventProcessor = eventProcessor,
+                            onSessionStateChanged = { state ->
+                                onWebRtcStateChanged?.invoke(state)
+                            }
                         )
                     }
 
@@ -784,7 +797,10 @@ object WebRtcManager {
             expectedPeerUid = hostUid,
             localUserId = localUserId,
             dao = dao,
-            eventProcessor = eventProcessor
+            eventProcessor = eventProcessor,
+            onSessionStateChanged = { state ->
+                onWebRtcStateChanged?.invoke(state)
+            }
         )
         
         createPeerConnection(roomId, "phoneB")

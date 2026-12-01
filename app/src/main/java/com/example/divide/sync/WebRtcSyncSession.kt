@@ -31,7 +31,8 @@ class WebRtcSyncSession(
     val expectedPeerUid: String,
     private val localUserId: String,
     private val dao: ExpenseDao,
-    private val eventProcessor: EventProcessor
+    private val eventProcessor: EventProcessor,
+    var onSessionStateChanged: ((DataChannel.State) -> Unit)? = null
 ) {
 
     private val gson = Gson()
@@ -142,6 +143,7 @@ class WebRtcSyncSession(
 
     private fun handleStateChanged(state: DataChannel.State) {
         Log.d("WebRtcSyncSession", "DataChannel state changed: $state")
+        onSessionStateChanged?.invoke(state)
         when (state) {
             DataChannel.State.OPEN -> {
                 startSyncLoop()
@@ -209,6 +211,7 @@ class WebRtcSyncSession(
     fun close() {
         Log.d("WebRtcSyncSession", "Closing WebRtcSyncSession for group $activeGroupId")
         stopSyncLoop()
+        onSessionStateChanged = null
         if (WebRtcManager.onDataChannelMessageReceived != null) {
             WebRtcManager.onDataChannelMessageReceived = null
         }
