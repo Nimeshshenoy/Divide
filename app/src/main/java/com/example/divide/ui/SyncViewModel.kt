@@ -81,8 +81,16 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
             _paymentInfoState.value = PaymentInfoState.Success(response)
         }
         session.onParticipantReceived = { user ->
-            _connectedParticipant.value = user
-            LocalRepository.addUserToTrip(user)
+            val targetGroupId = if (session.activeGroupId.isNotEmpty() && session.activeGroupId != "pending") {
+                session.activeGroupId
+            } else if (groupId.isNotEmpty() && groupId != "pending") {
+                groupId
+            } else {
+                user.groupId
+            }
+            val userForTrip = user.copy(groupId = targetGroupId)
+            _connectedParticipant.value = userForTrip
+            LocalRepository.addUserToTrip(userForTrip)
         }
         session.onGroupIdAdopted = { adoptedGroupId ->
             Log.d("SyncViewModel", "Adopted groupId: $adoptedGroupId")
@@ -185,11 +193,14 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startJoining(groupId: String) {
+        startDualSync(groupId)
+    }
+
+    fun startDualSync(groupId: String) {
         _connectedParticipant.value = null
         _adoptedGroupId.value = null
         _syncError.value = null
         stopSync()
-        // Kept for backward compatibility if needed, but UI uses joinWebRtcRoom now
         setupSync(groupId, isHost = false, dualMode = true)
     }
 

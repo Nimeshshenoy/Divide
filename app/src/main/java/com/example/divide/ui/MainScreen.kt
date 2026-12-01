@@ -204,40 +204,20 @@ fun MainScreen(
         ) {
             Spacer(modifier = Modifier.height(24.dp))
 
-            // Row with Create Trip and Join Nearby Trip buttons
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            // Create Trip button
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(70.dp)
+                    .border(2.dp, Color.Black)
+                    .clickable { onCreateTrip() },
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(70.dp)
-                        .border(2.dp, Color.Black)
-                        .clickable { onCreateTrip() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Create trip",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(70.dp)
-                        .border(2.dp, Color.Black)
-                        .clickable { permissionLauncher() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Join nearby trip",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp
-                    )
-                }
+                Text(
+                    text = "Create trip",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp
+                )
             }
 
             Spacer(modifier = Modifier.height(32.dp))
@@ -395,12 +375,12 @@ fun MainScreen(
                 }
                 showSyncDialog = false
             },
-            title = { Text(if (syncState == SyncState.IDLE) "Sync / Join Nearby Trip" else "Nearby Device Search") },
+            title = { Text(if (syncState == SyncState.IDLE) "Sync Nearby Devices" else "Nearby Device Search") },
             text = {
                 Column {
                     when (syncState) {
                         SyncState.IDLE -> {
-                            Text("Choose Host to share your trip with nearby friends, Join to discover a nearby host.")
+                            Text("Tap search below to automatically discover and pair with nearby friends' devices.")
                         }
                         SyncState.DISCOVERING, SyncState.ADVERTISING -> {
                             Column {
@@ -472,26 +452,20 @@ fun MainScreen(
             },
             confirmButton = {
                 if (syncState == SyncState.IDLE) {
-                    TextButton(onClick = {
+                    Button(onClick = {
                         val activeTripId = trips.firstOrNull()?.group?.id ?: "pending"
-                        syncViewModel?.startHosting(activeTripId)
-                    }) { Text("Host") }
+                        syncViewModel?.startDualSync(activeTripId)
+                    }) { Text("Search Devices") }
                 }
             },
             dismissButton = {
-                if (syncState == SyncState.IDLE) {
-                    TextButton(onClick = {
-                        syncViewModel?.joinNearbyTrip()
-                    }) { Text("Join") }
-                } else {
-                    TextButton(onClick = {
-                        if (syncState != SyncState.CONNECTED) {
-                            syncViewModel?.stopSync()
-                        }
-                        showSyncDialog = false
-                    }) {
-                        Text(if (syncState == SyncState.CONNECTED) "Done" else "Close")
+                TextButton(onClick = {
+                    if (syncState != SyncState.CONNECTED) {
+                        syncViewModel?.stopSync()
                     }
+                    showSyncDialog = false
+                }) {
+                    Text(if (syncState == SyncState.CONNECTED) "Done" else "Cancel")
                 }
             }
         )

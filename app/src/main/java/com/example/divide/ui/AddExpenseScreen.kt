@@ -24,7 +24,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.example.divide.data.Expense
 import com.example.divide.data.LocalRepository
@@ -106,7 +105,7 @@ fun AddExpenseScreen(
 
     val permissionLauncher = rememberNearbyPermissionsLauncher(
         onPermissionsGranted = { 
-            // Removed automatic startSearchingForFriends for pure WebRTC flow
+            syncViewModel.startDualSync(tripId)
             showSyncDialog = true 
         }
     )
@@ -137,8 +136,9 @@ fun AddExpenseScreen(
             text = {
                 Column {
                     Text(
-                        "Share this trip using the Room ID below, or join an existing room.",
-                        style = MaterialTheme.typography.bodyMedium
+                        "Pair nearby via Bluetooth/Wi-Fi, or share a Room ID over the internet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     Spacer(modifier = Modifier.height(12.dp))
@@ -159,15 +159,22 @@ fun AddExpenseScreen(
                     }
 
                     when (syncState) {
-                        SyncState.ADVERTISING -> {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                        SyncState.DISCOVERING, SyncState.ADVERTISING -> {
+                            Column {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                                     Spacer(modifier = Modifier.width(10.dp))
-                                    Text("Waiting for guest...", style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        if (webRtcRoomId != null) "Waiting for guest..." 
+                                        else if (discoveredUsers.isEmpty()) "Searching nearby devices..." 
+                                        else "Found ${discoveredUsers.size} device(s):",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium
+                                    )
                                 }
-                                Spacer(modifier = Modifier.height(16.dp))
+
                                 webRtcRoomId?.let { roomId ->
+                                    Spacer(modifier = Modifier.height(16.dp))
                                     Card(
                                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                                         modifier = Modifier.fillMaxWidth().padding(8.dp)
@@ -176,7 +183,7 @@ fun AddExpenseScreen(
                                             modifier = Modifier.padding(16.dp).fillMaxWidth(),
                                             horizontalAlignment = Alignment.CenterHorizontally
                                         ) {
-                                            Text("Room ID", style = MaterialTheme.typography.labelSmall)
+                                            Text("WebRTC Room ID", style = MaterialTheme.typography.labelSmall)
                                             Text(
                                                 text = roomId,
                                                 style = MaterialTheme.typography.titleMedium,
@@ -191,13 +198,40 @@ fun AddExpenseScreen(
                                         }
                                     }
                                 }
+
+                                if (webRtcRoomId == null) {
+                                    if (discoveredUsers.isEmpty()) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Text(
+                                            "Make sure your friend's phone has Bluetooth and Location turned on.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    } else {
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                        discoveredUsers.forEach { peer ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 4.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(peer.endpointName, fontWeight = FontWeight.SemiBold)
+                                                Button(onClick = { syncViewModel.inviteFriend(peer.endpointId) }) {
+                                                    Text("Connect")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                         SyncState.CONNECTING -> {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                                 Spacer(modifier = Modifier.width(10.dp))
-                                Text("Connecting to room...", style = MaterialTheme.typography.bodyMedium)
+                                Text("Connecting to device...", style = MaterialTheme.typography.bodyMedium)
                             }
                         }
                         SyncState.CONNECTED -> {
@@ -210,7 +244,7 @@ fun AddExpenseScreen(
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(
-                                    "Connected securely via WebRTC!",
+                                    "Connected! ${connectedParticipant?.name ?: "Friend"} joined ${group.name}.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.Bold
@@ -220,17 +254,23 @@ fun AddExpenseScreen(
                         SyncState.IDLE, SyncState.ERROR, SyncState.DISCONNECTED -> {
                             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                                 Button(
+                                    onClick = { syncViewModel.startDualSync(tripId) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Search Nearby Devices (Bluetooth/Wi-Fi)")
+                                }
+                                HorizontalDivider()
+                                Button(
                                     onClick = { syncViewModel.startHosting(tripId) },
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text("Create Room (Host)")
+                                    Text("Create WebRTC Room (Internet)")
                                 }
-                                HorizontalDivider()
                                 Column {
                                     OutlinedTextField(
                                         value = joinRoomIdInput,
                                         onValueChange = { joinRoomIdInput = it },
-                                        label = { Text("Enter Room ID") },
+                                        label = { Text("Enter WebRTC Room ID") },
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth()
                                     )
@@ -244,12 +284,11 @@ fun AddExpenseScreen(
                                         modifier = Modifier.fillMaxWidth(),
                                         enabled = joinRoomIdInput.isNotBlank()
                                     ) {
-                                        Text("Join Room")
+                                        Text("Join WebRTC Room")
                                     }
                                 }
                             }
                         }
-                        else -> {}
                     }
                 }
             },
@@ -337,193 +376,250 @@ fun AddExpenseScreen(
                 .padding(innerPadding)
                 .padding(16.dp)
         ) {
-            // Participants header with direct Add People action
+            val totalTripSpend = remember(tripDetails.expenses) {
+                tripDetails.expenses.filter { !it.isDeleted }.sumOf { it.amount }
+            }
+
+            // Trip Overview Card: Total Spend & Participants
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "Total Trip Spend",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                            )
+                            Text(
+                                text = "₹${"%.2f".format(totalTripSpend)}",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                        IconButton(
+                            onClick = { permissionLauncher() },
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primary
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PersonAdd,
+                                contentDescription = "Add People",
+                                tint = MaterialTheme.colorScheme.onPrimary
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.15f))
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Text(
+                        text = "Participants (${displayUsers.size}): ${displayUsers.joinToString(", ") { it.name }}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.9f)
+                    )
+                }
+            }
+
+            // Elevated Expense Form Card
+            ElevatedCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = "Trip Participants (${displayUsers.size})",
-                            style = MaterialTheme.typography.titleSmall,
+                            text = if (editingExpenseId == null) "New Expense" else "Edit Expense",
+                            style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = displayUsers.joinToString(", ") { it.name },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Button(
-                        onClick = { permissionLauncher() },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                    ) {
-                        Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Add People", style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
-
-            // Expense input field
-            Text(if (editingExpenseId == null) "Expense Name" else "Editing Expense (Name cannot be changed)")
-            TextField(
-                value = expenseName,
-                onValueChange = { expenseName = it },
-                placeholder = { Text("e.g. Lunch at hotel") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                readOnly = editingExpenseId != null,
-                enabled = editingExpenseId == null,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next)
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Amount input field
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Enter Amount", modifier = Modifier.weight(1f))
-                TextField(
-                    value = amount,
-                    onValueChange = { amount = it },
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Number,
-                        imeAction = ImeAction.Done
-                    ),
-                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
-                    modifier = Modifier.width(150.dp),
-                    singleLine = true
-                )
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            if (displayUsers.isEmpty()) {
-                Text(
-                    "Add a participant before recording an expense.",
-                    color = MaterialTheme.colorScheme.error
-                )
-            } else {
-            // Dropdowns for Payer and Participants
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Box {
-                    OutlinedButton(onClick = { paidByExpanded = true }) {
-                        Text("Paid by: ${selectedPayer?.name ?: "Select payer"}")
-                    }
-                    DropdownMenu(expanded = paidByExpanded, onDismissRequest = { paidByExpanded = false }) {
-                        displayUsers.forEach { user ->
-                            DropdownMenuItem(
-                                text = { Text(user.name) },
-                                onClick = {
-                                    paidBy = user
-                                    paidByExpanded = false
-                                }
-                            )
-                        }
-                    }
-                }
-
-                Box {
-                    OutlinedButton(onClick = { sharedByExpanded = true }) {
-                        Text("To be shared by: ${if (sharedBy.size == displayUsers.size) "All" else "${sharedBy.size} users"}")
-                    }
-                    DropdownMenu(expanded = sharedByExpanded, onDismissRequest = { sharedByExpanded = false }) {
-                        displayUsers.forEach { user ->
-                            val isSelected = sharedBy.any { it.id == user.id }
-                            DropdownMenuItem(
-                                text = { 
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Checkbox(checked = isSelected, onCheckedChange = null)
-                                        Text(user.name)
-                                    }
-                                },
-                                onClick = {
-                                    sharedBy = if (isSelected) sharedBy.filterNot { it.id == user.id } else sharedBy + user
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            }
-
-            // Action: Save Expense (Adds data to DB and logs SyncEvent)
-            Button(
-                onClick = {
-                    val amountDouble = amount.toDoubleOrNull() ?: 0.0
-                    if (selectedPayer != null && expenseName.isNotBlank() && amountDouble > 0 && sharedBy.isNotEmpty()) {
                         if (editingExpenseId != null) {
-                            val originalExpense = tripDetails.expenses.find { it.id == editingExpenseId }
-                            originalExpense?.let {
-                                val updatedExpense = it.copy(
-                                    amount = amountDouble,
-                                    payerId = selectedPayer.id,
-                                    participantIds = sharedBy.map { u -> u.id }
-                                )
-                                LocalRepository.updateExpense(updatedExpense)
+                            TextButton(
+                                onClick = {
+                                    editingExpenseId = null
+                                    expenseName = ""
+                                    amount = ""
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text("Cancel", style = MaterialTheme.typography.labelSmall)
                             }
-                        } else {
-                            val newExpense = Expense(
-                                groupId = tripId,
-                                name = expenseName,
-                                amount = amountDouble,
-                                payerId = selectedPayer.id,
-                                participantIds = sharedBy.map { it.id }
-                            )
-                            LocalRepository.addExpense(newExpense)
                         }
-                        
-                        expenseName = ""
-                        amount = ""
-                        editingExpenseId = null
-                        focusManager.clearFocus()
                     }
-                },
-                enabled = displayUsers.isNotEmpty(),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(if (editingExpenseId == null) "Save Expense" else "Update Expense")
-            }
 
-            if (editingExpenseId != null) {
-                TextButton(
-                    onClick = {
-                        editingExpenseId = null
-                        expenseName = ""
-                        amount = ""
-                    },
-                    modifier = Modifier.align(Alignment.CenterHorizontally)
-                ) {
-                    Text("Cancel Edit")
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Title Field
+                    OutlinedTextField(
+                        value = expenseName,
+                        onValueChange = { expenseName = it },
+                        label = { Text("Expense") },
+                        placeholder = { Text("e.g. Lunch, Taxi, Hotel") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        readOnly = editingExpenseId != null,
+                        enabled = editingExpenseId == null,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next)
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Amount Field
+                    OutlinedTextField(
+                        value = amount,
+                        onValueChange = { amount = it },
+                        label = { Text("Amount") },
+                        prefix = { Text("₹ ") },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    if (displayUsers.isEmpty()) {
+                        Text(
+                            "Add a participant before recording an expense.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    } else {
+                        // Dropdowns for Payer and Split
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                OutlinedButton(
+                                    onClick = { paidByExpanded = true },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = "Paid by: ${selectedPayer?.name ?: "Select"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1
+                                    )
+                                }
+                                DropdownMenu(expanded = paidByExpanded, onDismissRequest = { paidByExpanded = false }) {
+                                    displayUsers.forEach { user ->
+                                        DropdownMenuItem(
+                                            text = { Text(user.name) },
+                                            onClick = {
+                                                paidBy = user
+                                                paidByExpanded = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            Box(modifier = Modifier.weight(1f)) {
+                                OutlinedButton(
+                                    onClick = { sharedByExpanded = true },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = "Split: ${if (sharedBy.size == displayUsers.size) "All (${sharedBy.size})" else "${sharedBy.size} users"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1
+                                    )
+                                }
+                                DropdownMenu(expanded = sharedByExpanded, onDismissRequest = { sharedByExpanded = false }) {
+                                    displayUsers.forEach { user ->
+                                        val isSelected = sharedBy.any { it.id == user.id }
+                                        DropdownMenuItem(
+                                            text = {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Checkbox(checked = isSelected, onCheckedChange = null)
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(user.name)
+                                                }
+                                            },
+                                            onClick = {
+                                                sharedBy = if (isSelected) sharedBy.filterNot { it.id == user.id } else sharedBy + user
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    // Action Button
+                    Button(
+                        onClick = {
+                            val amountDouble = amount.toDoubleOrNull() ?: 0.0
+                            if (selectedPayer != null && expenseName.isNotBlank() && amountDouble > 0 && sharedBy.isNotEmpty()) {
+                                if (editingExpenseId != null) {
+                                    val originalExpense = tripDetails.expenses.find { it.id == editingExpenseId }
+                                    originalExpense?.let {
+                                        val updatedExpense = it.copy(
+                                            amount = amountDouble,
+                                            payerId = selectedPayer.id,
+                                            participantIds = sharedBy.map { u -> u.id }
+                                        )
+                                        LocalRepository.updateExpense(updatedExpense)
+                                    }
+                                } else {
+                                    val newExpense = Expense(
+                                        groupId = tripId,
+                                        name = expenseName,
+                                        amount = amountDouble,
+                                        payerId = selectedPayer.id,
+                                        participantIds = sharedBy.map { it.id }
+                                    )
+                                    LocalRepository.addExpense(newExpense)
+                                }
+
+                                expenseName = ""
+                                amount = ""
+                                editingExpenseId = null
+                                focusManager.clearFocus()
+                            }
+                        },
+                        enabled = displayUsers.isNotEmpty() && expenseName.isNotBlank() && (amount.toDoubleOrNull() ?: 0.0) > 0,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (editingExpenseId == null) "Save Expense" else "Update Expense")
+                    }
                 }
             }
-
-            Spacer(modifier = Modifier.height(32.dp))
-
-            Text(
-                text = "expenses",
-                fontWeight = FontWeight.Bold,
-                textDecoration = TextDecoration.Underline,
-                modifier = Modifier.padding(bottom = 8.dp)
-            )
 
             // List of added expenses (Active only) with Edit/Delete options
             val activeExpenses = remember(tripDetails.expenses) {
                 tripDetails.expenses.filter { !it.isDeleted }
             }
+
+            Text(
+                text = "Expenses (${activeExpenses.size})",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(vertical = 8.dp)
+            )
             
             var expandedExpenseId by remember { mutableStateOf<String?>(null) }
 
