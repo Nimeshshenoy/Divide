@@ -9,8 +9,12 @@ import com.example.divide.data.LocalRepository
 import com.example.divide.sync.EventProcessor
 import com.example.divide.sync.SyncProtocol
 import com.example.divide.sync.SyncSession
+import com.example.divide.sync.WebRtcPreferences
+import com.example.divide.sync.WebRtcSessionConfig
 import com.example.divide.sync.nearby.NearbyManager
 import com.example.divide.sync.protocol.PaymentInfoResponsePayload
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.database.FirebaseDatabase
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -100,7 +104,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
 
         val manager = NearbyManager(
             context = context,
-            localEndpointName = LocalRepository.profile.value.name, // Advertise as the user's real profile name
+            localEndpointName = LocalRepository.profile.value.name,
             onMessageReceived = { endpointId, message ->
                 session.onMessageReceived(endpointId, message)
             },
@@ -132,7 +136,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
             }
         )
         session.attachNearbyManager(manager)
-        
+
         syncSession = session
         nearbyManager = manager
 
@@ -192,24 +196,34 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         _adoptedGroupId.value = null
         _syncError.value = null
         _webRtcRoomId.value = null
-        stopSync()
-        
+        stopSync(userInitiated = false)
+
         _syncState.value = SyncState.CONNECTING
         attachWebRtcStateListener()
 
-        // WebRTC Integration for Host
         com.example.divide.sync.WebRtcManager.createSignalingRoom(
             onRoomCreated = { roomId ->
                 Log.d("SyncViewModel", "WebRTC Signaling room created: $roomId")
                 _webRtcRoomId.value = roomId
                 _syncState.value = SyncState.ADVERTISING
 
+                val localUserId = LocalRepository.profile.value.userId
+                WebRtcPreferences.saveSession(
+                    context,
+                    WebRtcSessionConfig(
+                        roomId = roomId,
+                        role = "HOST",
+                        groupId = groupId,
+                        hostUid = localUserId
+                    )
+                )
+
                 com.example.divide.sync.WebRtcManager.startHost(
                     roomId = roomId,
                     groupId = groupId,
                     dao = dao,
                     eventProcessor = eventProcessor,
-                    localUserId = LocalRepository.profile.value.userId
+                    localUserId = localUserId
                 )
             },
             onError = { errorMsg ->
@@ -228,7 +242,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         _connectedParticipant.value = null
         _adoptedGroupId.value = null
         _syncError.value = null
-        stopSync()
+        stopSync(userInitiated = false)
         setupSync(groupId, isHost = false, dualMode = true)
     }
 
@@ -236,8 +250,8 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         _connectedParticipant.value = null
         _adoptedGroupId.value = null
         _syncError.value = null
-        stopSync()
-        
+        stopSync(userInitiated = false)
+
         _syncState.value = SyncState.CONNECTING
         attachWebRtcStateListener()
 
@@ -247,7 +261,17 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
                 Log.d("SyncViewModel", "WebRTC Joined room: $joinedRoomId with host $hostUid")
                 _adoptedGroupId.value = groupId
                 LocalRepository.joinTrip(groupId)
-                
+
+                WebRtcPreferences.saveSession(
+                    context,
+                    WebRtcSessionConfig(
+                        roomId = joinedRoomId,
+                        role = "GUEST",
+                        groupId = groupId,
+                        hostUid = hostUid
+                    )
+                )
+
                 com.example.divide.sync.WebRtcManager.startGuest(
                     roomId = joinedRoomId,
                     hostUid = hostUid,
@@ -265,6 +289,114 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    fun autoConnectWebRtcIfSaved() {
+        val config = WebRtcPreferences.getSavedSession(context)
+        if (config == null || config.roomId.isBlank() || config.role.isBlank() || config.groupId.isBlank()) {
+            Log.d("SyncViewModel", "No valid WebRTC session saved for auto-connect")
+            return
+        }
+
+        if (com.example.divide.sync.WebRtcManager.isConnectedOrConnecting()) {
+            Log.d("SyncViewModel", "WebRTC is already connected or connecting. Skipping auto-connect.")
+            return
+        }
+
+        viewModelScope.launch {
+            if (LocalRepository.profile.value.userId.isEmpty()) {
+                Log.d("SyncViewModel", "Waiting for profile initialization before auto-connect...")
+                delay(500L)
+            }
+
+            val localUserId = LocalRepository.profile.value.userId
+            if (localUserId.isEmpty()) {
+                Log.w("SyncViewModel", "Profile not ready. Aborting auto-connect attempt.")
+                return@launch
+            }
+
+            val currentUser = FirebaseAuth.getInstance().currentUser
+            if (currentUser == null) {
+                Log.d("SyncViewModel", "Firebase user not authenticated. Performing anonymous sign-in...")
+                FirebaseAuth.getInstance()
+                    .signInAnonymously()
+                    .addOnSuccessListener { authResult ->
+                        val uid = authResult.user?.uid
+                        if (uid != null) {
+                            performAutoConnectSession(config, localUserId)
+                        }
+                    }
+                    .addOnFailureListener { e ->
+                        Log.e("SyncViewModel", "Firebase auth failed during auto-connect: ${e.message}")
+                        _syncState.value = SyncState.ERROR
+                        _syncError.value = "Auth failed during auto-reconnect"
+                    }
+            } else {
+                performAutoConnectSession(config, localUserId)
+            }
+        }
+    }
+
+    private fun performAutoConnectSession(config: WebRtcSessionConfig, localUserId: String) {
+        if (com.example.divide.sync.WebRtcManager.isConnectedOrConnecting()) {
+            return
+        }
+
+        Log.d("SyncViewModel", "Executing auto-connect WebRTC session for room: ${config.roomId}, role: ${config.role}")
+        _connectedParticipant.value = null
+        _adoptedGroupId.value = null
+        _syncError.value = null
+        _webRtcRoomId.value = config.roomId
+        _syncState.value = SyncState.CONNECTING
+        attachWebRtcStateListener()
+
+        if (config.role == "HOST") {
+            com.example.divide.sync.WebRtcManager.startHost(
+                roomId = config.roomId,
+                groupId = config.groupId,
+                dao = dao,
+                eventProcessor = eventProcessor,
+                localUserId = localUserId
+            )
+        } else if (config.role == "GUEST") {
+            val hostUid = config.hostUid
+            if (hostUid.isNullOrBlank()) {
+                Log.w("SyncViewModel", "Saved guest session missing hostUid. Clearing invalid session.")
+                WebRtcPreferences.clearSession(context)
+                _syncState.value = SyncState.IDLE
+                return
+            }
+
+            val database = FirebaseDatabase.getInstance(
+                "https://divide-dac14-default-rtdb.asia-southeast1.firebasedatabase.app"
+            ).reference
+
+            database.child("rooms").child(config.roomId).get()
+                .addOnSuccessListener { snapshot ->
+                    if (!snapshot.exists()) {
+                        Log.w("SyncViewModel", "Room ${config.roomId} no longer exists. Clearing saved session.")
+                        WebRtcPreferences.clearSession(context)
+                        _syncState.value = SyncState.IDLE
+                        _webRtcRoomId.value = null
+                        return@addOnSuccessListener
+                    }
+
+                    LocalRepository.joinTrip(config.groupId)
+                    com.example.divide.sync.WebRtcManager.startGuest(
+                        roomId = config.roomId,
+                        hostUid = hostUid,
+                        groupId = config.groupId,
+                        dao = dao,
+                        eventProcessor = eventProcessor,
+                        localUserId = localUserId
+                    )
+                }
+                .addOnFailureListener { error ->
+                    Log.e("SyncViewModel", "Failed to verify room existence: ${error.message}")
+                    _syncState.value = SyncState.ERROR
+                    _syncError.value = "Room verification failed"
+                }
+        }
+    }
+
     fun joinNearbyTrip() {
         startJoining("pending")
     }
@@ -273,7 +405,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         _connectedParticipant.value = null
         _adoptedGroupId.value = null
         _syncError.value = null
-        stopSync()
+        stopSync(userInitiated = false)
         setupSync(groupId, isHost = false, dualMode = true)
     }
 
@@ -287,9 +419,6 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         nearbyManager?.requestConnection(endpointId)
     }
 
-    /**
-     * Simulates a successful connection from a test device (Alex) for single-device testing.
-     */
     fun simulateTestDeviceConnection(groupId: String = "pending") {
         val simulatedUserId = "simulated_alex_101"
         val simulatedUser = com.example.divide.data.User(
@@ -328,7 +457,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
             _paymentInfoState.value = PaymentInfoState.Error("No active peer connection")
         } else {
             paymentTimeoutJob = viewModelScope.launch {
-                delay(5000L) // 5 second timeout for live response
+                delay(5000L)
                 if (_paymentInfoState.value is PaymentInfoState.Requesting) {
                     _paymentInfoState.value = PaymentInfoState.Error("Payment request timed out")
                 }
@@ -342,18 +471,22 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         _paymentInfoState.value = PaymentInfoState.Idle
     }
 
-    fun stopSync() {
-        Log.d("SyncViewModel", "Stopping sync...")
+    fun stopSync(userInitiated: Boolean = true) {
+        Log.d("SyncViewModel", "Stopping sync (userInitiated=$userInitiated)...")
         paymentTimeoutJob?.cancel()
         nearbyManager?.disconnectAll()
         nearbyManager?.stopAdvertising()
         nearbyManager?.stopDiscovery()
         nearbyManager = null
         syncSession = null
-        
-        // Clean up WebRTC session
+
         com.example.divide.sync.WebRtcManager.disconnect()
-        
+
+        if (userInitiated) {
+            WebRtcPreferences.clearSession(context)
+            _webRtcRoomId.value = null
+        }
+
         _discoveredUsers.value = emptyList()
         _connectedParticipant.value = null
         _pendingConnection.value = null
@@ -365,6 +498,6 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
-        stopSync()
+        stopSync(userInitiated = false)
     }
 }

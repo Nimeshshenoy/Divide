@@ -160,5 +160,12 @@ class EventProcessorTest {
             insertUser(user)
             insertSyncEvent(syncEvent)
         }
+
+        override fun getLocalSyncEventsFlowForGroup(groupId: String): Flow<List<SyncEvent>> = emptyFlow()
+        override suspend fun insertLocalEventOrigin(origin: LocalEventOrigin) {}
+        override suspend fun isLocalEventOrigin(eventId: String): Boolean = false
+        override suspend fun insertWebRtcAck(ack: WebRtcEventAck) {}
+        override suspend fun isWebRtcAcked(eventId: String, peerUid: String): Boolean = false
+        override suspend fun getUnackedLocalWebRtcEvents(groupId: String, peerUid: String): List<SyncEvent> = emptyList()
     }
 }

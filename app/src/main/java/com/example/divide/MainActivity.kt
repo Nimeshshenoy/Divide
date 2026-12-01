@@ -4,15 +4,18 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import androidx.activity.viewModels
 import com.example.divide.data.ExpenseDatabase
 import com.example.divide.data.LocalRepository
+import com.example.divide.sync.WebRtcManager
 import com.example.divide.ui.AddExpenseScreen
 import com.example.divide.ui.MainScreen
 import com.example.divide.ui.ProfileScreen
@@ -24,7 +27,6 @@ import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.ValueEventListener
-import com.example.divide.sync.WebRtcManager
 
 /**
  * The main activity of the application.
@@ -64,6 +66,9 @@ class MainActivity : ComponentActivity() {
                         println("SIGNAL ERROR: ${error.message}")
                     }
                 })
+
+                // Auto connect WebRTC if a session was previously saved
+                syncViewModel.autoConnectWebRtcIfSaved()
             }
             .addOnFailureListener { error ->
                 println("Auth failed: ${error.message}")
@@ -72,7 +77,14 @@ class MainActivity : ComponentActivity() {
         // Initialize the database and repository
         val database = ExpenseDatabase.getDatabase(this)
         LocalRepository.initialize(database.expenseDao())
-        
+
+        // Register lifecycle observer for auto-reconnection on app foreground return
+        this.lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onStart(owner: LifecycleOwner) {
+                syncViewModel.autoConnectWebRtcIfSaved()
+            }
+        })
+
         enableEdgeToEdge()
         setContent {
             DivideTheme {
@@ -88,7 +100,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun DivideApp(syncViewModel: SyncViewModel) {
     val navController = rememberNavController()
-    
+
     NavHost(navController = navController, startDestination = "main") {
         // Main Screen: Summary of all trips
         composable("main") {
@@ -99,26 +111,26 @@ fun DivideApp(syncViewModel: SyncViewModel) {
                 onProfileClick = { navController.navigate("profile") }
             )
         }
-        
+
         // Profile Screen
         composable("profile") {
             ProfileScreen(onBack = { navController.popBackStack() })
         }
-        
+
         // Trip Setup Screen (previously Create Event)
         composable(
             route = "setup_trip?tripId={tripId}",
-            arguments = listOf(navArgument("tripId") { 
+            arguments = listOf(navArgument("tripId") {
                 type = NavType.StringType
                 nullable = true
-                defaultValue = null 
+                defaultValue = null
             })
         ) { backStackEntry ->
             val tripId = backStackEntry.arguments?.getString("tripId")
             TripSetupScreen(
                 tripId = tripId,
                 syncViewModel = syncViewModel,
-                onSaveAndAddExpense = { id -> 
+                onSaveAndAddExpense = { id ->
                     navController.navigate("add_expense/$id") {
                         popUpTo("main") { saveState = true }
                     }

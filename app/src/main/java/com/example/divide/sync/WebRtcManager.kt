@@ -15,6 +15,12 @@ import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.ValueEventListener
 import com.google.firebase.database.ChildEventListener
 import com.google.firebase.auth.FirebaseAuth
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.util.UUID
 
 object WebRtcManager {
 
@@ -28,6 +34,7 @@ object WebRtcManager {
     private var remoteDescriptionSet = false
     private var currentRoomId: String? = null
     private var currentPhoneRole: String? = null
+    private var currentSessionId: String? = null
 
     private var offerRef: com.google.firebase.database.DatabaseReference? = null
     private var offerListener: ValueEventListener? = null
@@ -40,6 +47,9 @@ object WebRtcManager {
 
     private var guestRef: com.google.firebase.database.DatabaseReference? = null
     private var guestListener: ValueEventListener? = null
+
+    private val scope = CoroutineScope(Dispatchers.Main)
+    private var timeoutJob: Job? = null
 
     fun initialize(context: Context) {
         if (peerConnectionFactory != null) return
@@ -57,7 +67,29 @@ object WebRtcManager {
         Log.d("DivideWebRTC", "PeerConnectionFactory initialized")
     }
 
-    fun disconnect() {
+    fun isConnectedOrConnecting(): Boolean {
+        val dcState = dataChannel?.state()
+        if (dcState == DataChannel.State.OPEN || dcState == DataChannel.State.CONNECTING) {
+            return true
+        }
+        val iceState = peerConnection?.iceConnectionState()
+        if (iceState == PeerConnection.IceConnectionState.CONNECTED ||
+            iceState == PeerConnection.IceConnectionState.COMPLETED ||
+            iceState == PeerConnection.IceConnectionState.CHECKING) {
+            return true
+        }
+        return false
+    }
+
+    fun resetConnection(force: Boolean = false) {
+        if (!force && dataChannel?.state() == DataChannel.State.OPEN) {
+            Log.d("DivideWebRTC", "Connection is OPEN and active. Skipping reset.")
+            return
+        }
+
+        timeoutJob?.cancel()
+        timeoutJob = null
+
         syncSession?.close()
         syncSession = null
 
@@ -72,8 +104,7 @@ object WebRtcManager {
         remoteDescriptionSet = false
         pendingIceCandidates.clear()
 
-        currentRoomId = null
-        currentPhoneRole = null
+        currentSessionId = null
 
         offerListener?.let { offerRef?.removeEventListener(it) }
         offerListener = null
@@ -91,9 +122,27 @@ object WebRtcManager {
         guestListener = null
         guestRef = null
 
-        onWebRtcStateChanged = null
+        Log.d("DivideWebRTC", "WebRTC connection reset and listeners detached")
+    }
 
-        Log.d("DivideWebRTC", "WebRTC disconnected and resources cleaned")
+    fun disconnect() {
+        resetConnection(force = true)
+        currentRoomId = null
+        currentPhoneRole = null
+        onWebRtcStateChanged = null
+        Log.d("DivideWebRTC", "WebRTC fully disconnected")
+    }
+
+    private fun startConnectionTimeout() {
+        timeoutJob?.cancel()
+        timeoutJob = scope.launch {
+            delay(20000L) // 20 second connection timeout
+            if (dataChannel?.state() != DataChannel.State.OPEN) {
+                Log.w("DivideWebRTC", "Connection timed out after 20s in non-OPEN state")
+                onWebRtcStateChanged?.invoke(DataChannel.State.CLOSED)
+                resetConnection(force = true)
+            }
+        }
     }
 
     fun createPeerConnection(
@@ -102,7 +151,6 @@ object WebRtcManager {
     ): PeerConnection? {
         currentRoomId = roomId
         currentPhoneRole = phoneRole
-
 
         val iceServers = listOf(
             PeerConnection.IceServer
@@ -118,21 +166,19 @@ object WebRtcManager {
             configuration,
             object : PeerConnection.Observer {
 
-                override fun onSignalingChange(
-                    state: PeerConnection.SignalingState
-                ) {}
+                override fun onSignalingChange(state: PeerConnection.SignalingState) {}
 
-                override fun onIceConnectionChange(
-                    state: PeerConnection.IceConnectionState
-                ) {
+                override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
                     Log.d("DivideWebRTC", "ICE state: $state")
+                    if (state == PeerConnection.IceConnectionState.FAILED ||
+                        state == PeerConnection.IceConnectionState.DISCONNECTED) {
+                        onWebRtcStateChanged?.invoke(DataChannel.State.CLOSED)
+                    }
                 }
 
                 override fun onIceConnectionReceivingChange(receiving: Boolean) {}
 
-                override fun onIceGatheringChange(
-                    state: PeerConnection.IceGatheringState
-                ) {}
+                override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {}
 
                 override fun onIceCandidate(candidate: IceCandidate) {
                     val uid = FirebaseAuth.getInstance().currentUser?.uid
@@ -142,16 +188,16 @@ object WebRtcManager {
                         return
                     }
 
+                    val sessionId = currentSessionId ?: return
                     publishIceCandidate(
                         roomId = roomId,
                         senderUid = uid,
-                        candidate = candidate
+                        candidate = candidate,
+                        sessionId = sessionId
                     )
                 }
 
-                override fun onIceCandidatesRemoved(
-                    candidates: Array<out org.webrtc.IceCandidate>
-                ) {}
+                override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>) {}
 
                 override fun onAddStream(stream: org.webrtc.MediaStream) {}
 
@@ -160,7 +206,6 @@ object WebRtcManager {
                 override fun onDataChannel(channel: DataChannel) {
                     dataChannel = channel
                     observeDataChannel(channel)
-
                     Log.d("DivideWebRTC", "Remote DataChannel received")
                 }
 
@@ -189,6 +234,7 @@ object WebRtcManager {
 
         Log.d("DivideWebRTC", "DataChannel created")
     }
+
     var onDataChannelMessageReceived: ((String) -> Unit)? = null
     var onDataChannelStateChanged: ((DataChannel.State) -> Unit)? = null
 
@@ -199,10 +245,11 @@ object WebRtcManager {
 
             override fun onStateChange() {
                 val state = channel.state()
-                Log.d(
-                    "DivideWebRTC",
-                    "DataChannel state: $state"
-                )
+                Log.d("DivideWebRTC", "DataChannel state: $state")
+                if (state == DataChannel.State.OPEN) {
+                    timeoutJob?.cancel()
+                    timeoutJob = null
+                }
                 onDataChannelStateChanged?.invoke(state)
             }
 
@@ -211,12 +258,12 @@ object WebRtcManager {
                 buffer.data.get(bytes)
 
                 val message = String(bytes, Charsets.UTF_8)
-
                 Log.d("DivideWebRTC", "Received: $message")
                 onDataChannelMessageReceived?.invoke(message)
             }
         })
     }
+
     fun sendMessage(message: String): Boolean {
         val channel = dataChannel ?: return false
 
@@ -232,6 +279,7 @@ object WebRtcManager {
 
         return channel.send(buffer)
     }
+
     fun createOffer(onOfferCreated: (String) -> Unit) {
         val connection = peerConnection ?: return
 
@@ -289,18 +337,13 @@ object WebRtcManager {
 
                     connection.createAnswer(
                         object : SdpObserver {
-                            override fun onCreateSuccess(
-                                description: SessionDescription?
-                            ) {
+                            override fun onCreateSuccess(description: SessionDescription?) {
                                 if (description == null) return
 
                                 connection.setLocalDescription(
                                     object : SdpObserver {
                                         override fun onSetSuccess() {
-                                            Log.d(
-                                                "DivideWebRTC",
-                                                "Local answer saved"
-                                            )
+                                            Log.d("DivideWebRTC", "Local answer saved")
                                             onAnswerCreated(description.description)
                                         }
 
@@ -363,6 +406,7 @@ object WebRtcManager {
             answer
         )
     }
+
     fun addRemoteIceCandidate(candidate: IceCandidate) {
         val connection = peerConnection ?: return
 
@@ -391,35 +435,32 @@ object WebRtcManager {
             pendingIceCandidates.clear()
         }
     }
-    fun convertCandidate(
-        candidate: IceCandidate
-    ): IceCandidateMessage {
+
+    fun convertCandidate(candidate: IceCandidate): IceCandidateMessage {
         return IceCandidateMessage(
             sdpMid = candidate.sdpMid,
             sdpMLineIndex = candidate.sdpMLineIndex,
             sdp = candidate.sdp
         )
     }
-    fun reconstructCandidate(
-        message: IceCandidateMessage
-    ): IceCandidate {
+
+    fun reconstructCandidate(message: IceCandidateMessage): IceCandidate {
         return IceCandidate(
             message.sdpMid,
             message.sdpMLineIndex,
             message.sdp
         )
     }
-    fun publishOffer(roomId: String, offerSdp: String) {
 
+    fun publishOffer(roomId: String, offerSdp: String, sessionId: String) {
         val offerData = mapOf(
             "type" to "offer",
-            "sdp" to offerSdp
+            "sdp" to offerSdp,
+            "sessionId" to sessionId
         )
 
         val offerRef = FirebaseDatabase
-            .getInstance(
-                "https://divide-dac14-default-rtdb.asia-southeast1.firebasedatabase.app"
-            )
+            .getInstance("https://divide-dac14-default-rtdb.asia-southeast1.firebasedatabase.app")
             .reference
             .child("rooms")
             .child(roomId)
@@ -427,46 +468,18 @@ object WebRtcManager {
 
         offerRef.setValue(offerData)
             .addOnSuccessListener {
-                Log.d("DivideWebRTC", "Offer published to Firebase")
+                Log.d("DivideWebRTC", "Offer published to Firebase (sessionId=$sessionId)")
             }
             .addOnFailureListener { error ->
                 Log.e("DivideWebRTC", "Offer upload failed", error)
             }
     }
-    fun startCall(roomId: String) {
-        val uid = FirebaseAuth.getInstance().currentUser?.uid
 
-        if (uid == null) {
-            Log.e("DivideWebRTC", "Cannot start call: not authenticated")
-            return
-        }
-
-        createPeerConnection(roomId, "phoneA")
-
-        createDataChannel()
-
-        listenForAnswer(roomId)
-
-        listenForIceCandidates(
-            roomId = roomId,
-            remoteUid = "PHONE_B_UID"
-        )
-
-        createOffer { offerSdp ->
-            publishOffer(roomId, offerSdp)
-        }
-    }
     fun listenForOffer(roomId: String) {
-        if (peerConnection == null) {
-            createPeerConnection(roomId, "phoneB")
-            listenForIceCandidates(roomId, "phoneA")
-        }
         if (offerListener != null) return
 
         offerRef = FirebaseDatabase
-            .getInstance(
-                "https://divide-dac14-default-rtdb.asia-southeast1.firebasedatabase.app"
-            )
+            .getInstance("https://divide-dac14-default-rtdb.asia-southeast1.firebasedatabase.app")
             .reference
             .child("rooms")
             .child(roomId)
@@ -475,23 +488,32 @@ object WebRtcManager {
         offerListener = object : ValueEventListener {
 
             override fun onDataChange(snapshot: DataSnapshot) {
-
-                val offerSdp = snapshot.child("sdp")
-                    .getValue(String::class.java)
+                val offerSdp = snapshot.child("sdp").getValue(String::class.java)
+                val offerSessionId = snapshot.child("sessionId").getValue(String::class.java)
 
                 if (offerSdp == null) {
                     Log.e("DivideWebRTC", "Offer SDP missing")
                     return
                 }
 
-                Log.d("DivideWebRTC", "Offer received from Phone A")
+                if (offerSessionId != null && offerSessionId == currentSessionId && peerConnection != null) {
+                    Log.d("DivideWebRTC", "Offer for active sessionId $currentSessionId already handled")
+                    return
+                }
+
+                if (offerSessionId != null) {
+                    currentSessionId = offerSessionId
+                }
+
+                Log.d("DivideWebRTC", "New offer received (sessionId=$offerSessionId)")
 
                 if (peerConnection == null) {
                     createPeerConnection(roomId, "phoneB")
                 }
 
                 acceptOfferAndCreateAnswer(offerSdp) { answerSdp ->
-                    publishAnswer(roomId, answerSdp)
+                    val sessionId = currentSessionId ?: ""
+                    publishAnswer(roomId, answerSdp, sessionId)
                 }
             }
 
@@ -501,17 +523,16 @@ object WebRtcManager {
         }
         offerRef?.addValueEventListener(offerListener!!)
     }
-    fun publishAnswer(roomId: String, answerSdp: String) {
 
+    fun publishAnswer(roomId: String, answerSdp: String, sessionId: String) {
         val answerData = mapOf(
             "type" to "answer",
-            "sdp" to answerSdp
+            "sdp" to answerSdp,
+            "sessionId" to sessionId
         )
 
         val answerRef = FirebaseDatabase
-            .getInstance(
-                "https://divide-dac14-default-rtdb.asia-southeast1.firebasedatabase.app"
-            )
+            .getInstance("https://divide-dac14-default-rtdb.asia-southeast1.firebasedatabase.app")
             .reference
             .child("rooms")
             .child(roomId)
@@ -519,20 +540,18 @@ object WebRtcManager {
 
         answerRef.setValue(answerData)
             .addOnSuccessListener {
-                Log.d("DivideWebRTC", "Answer published to Firebase")
+                Log.d("DivideWebRTC", "Answer published to Firebase (sessionId=$sessionId)")
             }
             .addOnFailureListener { error ->
                 Log.e("DivideWebRTC", "Answer upload failed", error)
             }
     }
-    fun listenForAnswer(roomId: String) {
 
+    fun listenForAnswer(roomId: String) {
         if (answerListener != null) return
-        
+
         answerRef = FirebaseDatabase
-            .getInstance(
-                "https://divide-dac14-default-rtdb.asia-southeast1.firebasedatabase.app"
-            )
+            .getInstance("https://divide-dac14-default-rtdb.asia-southeast1.firebasedatabase.app")
             .reference
             .child("rooms")
             .child(roomId)
@@ -541,14 +560,17 @@ object WebRtcManager {
         answerListener = object : ValueEventListener {
 
             override fun onDataChange(snapshot: DataSnapshot) {
-
-                val answerSdp = snapshot.child("sdp")
-                    .getValue(String::class.java)
+                val answerSdp = snapshot.child("sdp").getValue(String::class.java)
+                val answerSessionId = snapshot.child("sessionId").getValue(String::class.java)
 
                 if (answerSdp == null) return
 
-                Log.d("DivideWebRTC", "Answer received from Phone B")
+                if (answerSessionId != null && currentSessionId != null && answerSessionId != currentSessionId) {
+                    Log.w("DivideWebRTC", "Ignoring answer for mismatching sessionId: got $answerSessionId, expected $currentSessionId")
+                    return
+                }
 
+                Log.d("DivideWebRTC", "Answer received for sessionId: $answerSessionId")
                 acceptAnswer(answerSdp)
             }
 
@@ -558,10 +580,12 @@ object WebRtcManager {
         }
         answerRef?.addValueEventListener(answerListener!!)
     }
+
     private fun publishIceCandidate(
         roomId: String,
         senderUid: String,
-        candidate: IceCandidate
+        candidate: IceCandidate,
+        sessionId: String
     ) {
         val database = FirebaseDatabase.getInstance(
             "https://divide-dac14-default-rtdb.asia-southeast1.firebasedatabase.app"
@@ -570,7 +594,8 @@ object WebRtcManager {
         val candidateData = mapOf(
             "sdpMid" to candidate.sdpMid,
             "sdpMLineIndex" to candidate.sdpMLineIndex,
-            "sdp" to candidate.sdp
+            "sdp" to candidate.sdp,
+            "sessionId" to sessionId
         )
 
         database
@@ -584,12 +609,13 @@ object WebRtcManager {
                 Log.e("DivideWebRTC", "Failed to publish ICE candidate", it)
             }
     }
+
     private fun listenForIceCandidates(
         roomId: String,
         remoteUid: String
     ) {
         if (iceListener != null) return
-        
+
         iceRef = FirebaseDatabase.getInstance(
             "https://divide-dac14-default-rtdb.asia-southeast1.firebasedatabase.app"
         ).reference
@@ -600,51 +626,42 @@ object WebRtcManager {
 
         iceListener = object : ChildEventListener {
 
-                override fun onChildAdded(
-                    snapshot: DataSnapshot,
-                    previousChildName: String?
-                ) {
-                    val sdpMid =
-                        snapshot.child("sdpMid").getValue(String::class.java)
+            override fun onChildAdded(
+                snapshot: DataSnapshot,
+                previousChildName: String?
+            ) {
+                val sdpMid = snapshot.child("sdpMid").getValue(String::class.java)
+                val sdpMLineIndex = snapshot.child("sdpMLineIndex").getValue(Int::class.java)
+                val sdp = snapshot.child("sdp").getValue(String::class.java)
+                val candidateSessionId = snapshot.child("sessionId").getValue(String::class.java)
 
-                    val sdpMLineIndex =
-                        snapshot.child("sdpMLineIndex").getValue(Int::class.java)
-
-                    val sdp =
-                        snapshot.child("sdp").getValue(String::class.java)
-
-                    if (sdpMid != null && sdpMLineIndex != null && sdp != null) {
-                        addRemoteIceCandidate(
-                            IceCandidate(
-                                sdpMid,
-                                sdpMLineIndex,
-                                sdp
-                            )
-                        )
-                    }
+                if (candidateSessionId != null && currentSessionId != null && candidateSessionId != currentSessionId) {
+                    Log.d("DivideWebRTC", "Ignoring ICE candidate from previous session $candidateSessionId")
+                    return
                 }
 
-                override fun onChildChanged(
-                    snapshot: DataSnapshot,
-                    previousChildName: String?
-                ) {}
-
-                override fun onChildRemoved(snapshot: DataSnapshot) {}
-
-                override fun onChildMoved(
-                    snapshot: DataSnapshot,
-                    previousChildName: String?
-                ) {}
-
-                override fun onCancelled(error: DatabaseError) {
-                    Log.e(
-                        "DivideWebRTC",
-                        "ICE listener cancelled: ${error.message}"
+                if (sdpMid != null && sdpMLineIndex != null && sdp != null) {
+                    addRemoteIceCandidate(
+                        IceCandidate(
+                            sdpMid,
+                            sdpMLineIndex,
+                            sdp
+                        )
                     )
                 }
             }
+
+            override fun onChildChanged(snapshot: DataSnapshot, previousChildName: String?) {}
+            override fun onChildRemoved(snapshot: DataSnapshot) {}
+            override fun onChildMoved(snapshot: DataSnapshot, previousChildName: String?) {}
+
+            override fun onCancelled(error: DatabaseError) {
+                Log.e("DivideWebRTC", "ICE listener cancelled: ${error.message}")
+            }
+        }
         iceRef?.addChildEventListener(iceListener!!)
     }
+
     fun createSignalingRoom(
         onRoomCreated: (String) -> Unit,
         onError: (String) -> Unit
@@ -670,7 +687,7 @@ object WebRtcManager {
 
         val roomData = mapOf(
             "createdBy" to uid,
-            "host" to uid, // Explicit host to enforce 2-member limit
+            "host" to uid,
             "status" to "waiting"
         )
 
@@ -687,7 +704,7 @@ object WebRtcManager {
 
     fun joinSignalingRoom(
         roomId: String,
-        onJoined: (String, String) -> Unit, // Returns roomId and hostUid
+        onJoined: (String, String) -> Unit,
         onError: (String) -> Unit
     ) {
         val uid = FirebaseAuth.getInstance().currentUser?.uid
@@ -704,12 +721,10 @@ object WebRtcManager {
         val roomRef = database.child("rooms").child(roomId)
         val guestRef = roomRef.child("guest")
 
-        // Atomic write. Server rules (!data.exists()) ensure max 2 members and prevent TOCTOU races.
         guestRef.setValue(uid)
             .addOnSuccessListener {
                 Log.d("DivideWebRTC", "Joined room as guest: $roomId")
-                
-                // Now fetch the hostUid to begin syncing
+
                 roomRef.child("host").get().addOnSuccessListener { snapshot ->
                     val hostUid = snapshot.getValue(String::class.java)
                     if (hostUid != null) {
@@ -727,24 +742,27 @@ object WebRtcManager {
     }
 
     fun startHost(
-        roomId: String, 
-        groupId: String, 
+        roomId: String,
+        groupId: String,
         dao: com.example.divide.data.ExpenseDao,
         eventProcessor: EventProcessor,
         localUserId: String
     ) {
-        syncSession?.close()
-        
+        resetConnection(force = true)
+
+        val newSessionId = UUID.randomUUID().toString()
+        currentSessionId = newSessionId
+        startConnectionTimeout()
+
         createPeerConnection(roomId, "phoneA")
         createDataChannel()
 
         listenForAnswer(roomId)
 
         createOffer { offerSdp ->
-            publishOffer(roomId, offerSdp)
+            publishOffer(roomId, offerSdp, newSessionId)
         }
-        
-        // Listen for the guest to join to know their Firebase UID
+
         if (guestListener != null) return
         guestRef = FirebaseDatabase.getInstance(
             "https://divide-dac14-default-rtdb.asia-southeast1.firebasedatabase.app"
@@ -774,14 +792,16 @@ object WebRtcManager {
                     guestListener = null
                 }
             }
+
             override fun onCancelled(error: DatabaseError) {
                 Log.e("DivideWebRTC", "Guest listener failed", error.toException())
             }
         }
         guestRef?.addValueEventListener(guestListener!!)
 
-        Log.d("DivideWebRTC", "Host started for room: $roomId")
+        Log.d("DivideWebRTC", "Host started for room: $roomId (sessionId=$newSessionId)")
     }
+
     fun startGuest(
         roomId: String,
         hostUid: String,
@@ -790,8 +810,10 @@ object WebRtcManager {
         eventProcessor: EventProcessor,
         localUserId: String
     ) {
-        syncSession?.close()
-        
+        resetConnection(force = true)
+
+        startConnectionTimeout()
+
         syncSession = WebRtcSyncSession(
             activeGroupId = groupId,
             expectedPeerUid = hostUid,
@@ -802,7 +824,7 @@ object WebRtcManager {
                 onWebRtcStateChanged?.invoke(state)
             }
         )
-        
+
         createPeerConnection(roomId, "phoneB")
 
         listenForIceCandidates(
