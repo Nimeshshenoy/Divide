@@ -70,6 +70,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
     private var nearbyManager: NearbyManager? = null
     private var syncSession: SyncSession? = null
     private var paymentTimeoutJob: Job? = null
+    private var isCreatingRoom = false
 
     private fun setupSync(groupId: String, isHost: Boolean, dualMode: Boolean = true) {
         val localUserId = LocalRepository.profile.value.userId
@@ -100,6 +101,18 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
             Log.d("SyncViewModel", "Adopted groupId: $adoptedGroupId")
             _adoptedGroupId.value = adoptedGroupId
             LocalRepository.joinTrip(adoptedGroupId)
+            ensureHostWebRtcRoomProvisioned(adoptedGroupId)
+        }
+        session.onHandoverReceived = { handover ->
+            Log.d("SyncViewModel", "Received WEBRTC_HANDOVER over Nearby for room ${handover.roomId}")
+            val config = WebRtcSessionConfig(
+                roomId = handover.roomId,
+                role = "GUEST",
+                groupId = handover.groupId,
+                hostUid = handover.hostUid
+            )
+            WebRtcPreferences.saveSession(context, config)
+            autoConnectWebRtcIfSaved()
         }
 
         val manager = NearbyManager(
@@ -114,6 +127,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
                 _discoveredUsers.value = emptyList()
                 _pendingConnection.value = null
                 session.onConnected(endpointId)
+                ensureHostWebRtcRoomProvisioned(session.activeGroupId)
             },
             onDisconnected = { endpointId ->
                 session.onDisconnected(endpointId)
@@ -151,6 +165,41 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
             _syncState.value = SyncState.DISCOVERING
             manager.startDiscovery()
         }
+
+        ensureHostWebRtcRoomProvisioned(groupId)
+    }
+
+    fun ensureHostWebRtcRoomProvisioned(groupId: String) {
+        if (groupId.isEmpty() || groupId == "pending") return
+        val existingConfig = WebRtcPreferences.getSavedSessionForGroup(context, groupId)
+        if (existingConfig != null && existingConfig.roomId.isNotBlank()) {
+            syncSession?.sendWebRtcHandover(
+                existingConfig.roomId,
+                existingConfig.hostUid ?: LocalRepository.profile.value.userId
+            )
+            return
+        }
+        if (isCreatingRoom) return
+        isCreatingRoom = true
+
+        com.example.divide.sync.WebRtcManager.createSignalingRoom(
+            onRoomCreated = { roomId ->
+                isCreatingRoom = false
+                val localUserId = LocalRepository.profile.value.userId
+                val config = WebRtcSessionConfig(
+                    roomId = roomId,
+                    role = "HOST",
+                    groupId = groupId,
+                    hostUid = localUserId
+                )
+                WebRtcPreferences.saveSession(context, config)
+                syncSession?.sendWebRtcHandover(roomId, localUserId)
+            },
+            onError = { error ->
+                isCreatingRoom = false
+                Log.d("SyncViewModel", "Background WebRTC room creation deferred: $error")
+            }
+        )
     }
 
     fun acceptPendingConnection() {
@@ -200,6 +249,20 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
 
         _syncState.value = SyncState.CONNECTING
         attachWebRtcStateListener()
+
+        val existingConfig = WebRtcPreferences.getSavedSessionForGroup(context, groupId)
+        if (existingConfig != null && existingConfig.roomId.isNotBlank()) {
+            _webRtcRoomId.value = existingConfig.roomId
+            _syncState.value = SyncState.ADVERTISING
+            com.example.divide.sync.WebRtcManager.startHost(
+                roomId = existingConfig.roomId,
+                groupId = groupId,
+                dao = dao,
+                eventProcessor = eventProcessor,
+                localUserId = LocalRepository.profile.value.userId
+            )
+            return
+        }
 
         com.example.divide.sync.WebRtcManager.createSignalingRoom(
             onRoomCreated = { roomId ->
@@ -360,7 +423,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
             val hostUid = config.hostUid
             if (hostUid.isNullOrBlank()) {
                 Log.w("SyncViewModel", "Saved guest session missing hostUid. Clearing invalid session.")
-                WebRtcPreferences.clearSession(context)
+                WebRtcPreferences.clearSessionForGroup(context, config.groupId)
                 _syncState.value = SyncState.IDLE
                 return
             }
@@ -373,7 +436,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
                 .addOnSuccessListener { snapshot ->
                     if (!snapshot.exists()) {
                         Log.w("SyncViewModel", "Room ${config.roomId} no longer exists. Clearing saved session.")
-                        WebRtcPreferences.clearSession(context)
+                        WebRtcPreferences.clearSessionForGroup(context, config.groupId)
                         _syncState.value = SyncState.IDLE
                         _webRtcRoomId.value = null
                         return@addOnSuccessListener

@@ -5,6 +5,7 @@ import com.example.divide.sync.nearby.NearbyManager
 import com.example.divide.sync.protocol.MessageRouter
 import com.example.divide.sync.protocol.NetworkMessage
 import com.example.divide.sync.protocol.PaymentInfoResponsePayload
+import com.example.divide.sync.protocol.WebRtcHandoverPayload
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -46,6 +47,7 @@ class SyncSession(
     var onPaymentInfoResponse: ((PaymentInfoResponsePayload) -> Unit)? = null
     var onParticipantReceived: ((com.example.divide.data.User) -> Unit)? = null
     var onGroupIdAdopted: ((String) -> Unit)? = null
+    var onHandoverReceived: ((WebRtcHandoverPayload) -> Unit)? = null
 
     private val router =
         MessageRouter(
@@ -80,7 +82,6 @@ class SyncSession(
                 acknowledgedEventIds.update { it + eventIds }
             },
             onPeerKnownEventIdsReceived = { groupId, eventIds ->
-                // Ensure we do not echo local events that the peer already knows
                 acknowledgedEventIds.update { it + eventIds }
             },
             onAllTripIdsReceived = { payload ->
@@ -96,7 +97,6 @@ class SyncSession(
                     lastConnectedEndpointId?.let { ep -> nearbyManager.send(ep, req) }
                 }
 
-                // Run historical EVENT_IDS reconciliation for all shared trips
                 for (sharedGroupId in sharedTripIds) {
                     if (sharedGroupId.isNotEmpty() && sharedGroupId != "pending") {
                         val eventIdsMsg = syncProtocol.createEventIdsMessage(sharedGroupId)
@@ -114,6 +114,9 @@ class SyncSession(
                         lastConnectedEndpointId?.let { ep -> nearbyManager.send(ep, addTripMsg) }
                     }
                 }
+            },
+            onWebRtcHandoverReceived = { handover ->
+                onHandoverReceived?.invoke(handover)
             }
         )
 
@@ -123,9 +126,6 @@ class SyncSession(
         nearbyManager = manager
     }
 
-    /**
-     * Called whenever NearbyManager receives something.
-     */
     suspend fun onMessageReceived(
         endpointId: String,
         message: NetworkMessage
@@ -140,63 +140,65 @@ class SyncSession(
         }
     }
 
-    /**
-     * Call this once Nearby reports:
-     *
-     * STATUS_OK
-     */
     fun onConnected(
         endpointId: String
     ) {
         lastConnectedEndpointId = endpointId
 
-        // 1. Ensure local device identity is logged for this group
         if (activeGroupId.isNotEmpty() && activeGroupId != "pending") {
             LocalRepository.joinTrip(activeGroupId)
             sharedTripIds.add(activeGroupId)
         }
 
-        // 2. Exchange ALL_TRIP_IDS across devices
         sessionScope.launch {
             val allLocalTripIds = syncProtocol.getAllLocalTripIds()
             val allTripIdsMsg = syncProtocol.createAllTripIdsMessage(allLocalTripIds)
             nearbyManager.send(endpointId, allTripIdsMsg)
         }
 
-        // 3. Send HELLO handshake and Participant Payload
-        val hello =
-            syncProtocol.createHello(
-                activeGroupId
-            )
-
-        nearbyManager.send(
-            endpointId,
-            hello
-        )
+        val hello = syncProtocol.createHello(activeGroupId)
+        nearbyManager.send(endpointId, hello)
 
         nearbyManager.send(
             endpointId,
             syncProtocol.createParticipantMessage(activeGroupId)
         )
 
-        // 4. Transmit ADD_TRIP event payload for active group
         if (activeGroupId.isNotEmpty() && activeGroupId != "pending") {
             sessionScope.launch {
                 val addTripMsg = syncProtocol.createAddTripMessage(activeGroupId)
                 if (addTripMsg != null) {
                     nearbyManager.send(endpointId, addTripMsg)
                 }
+
+                // Check and transmit WebRTC handover payload if host has saved config
+                val ctx = nearbyManager.context
+                val config = WebRtcPreferences.getSavedSessionForGroup(ctx, activeGroupId)
+                if (config != null && config.roomId.isNotBlank()) {
+                    val handoverMsg = syncProtocol.createWebRtcHandoverMessage(
+                        roomId = config.roomId,
+                        hostUid = config.hostUid ?: LocalRepository.profile.value.userId,
+                        groupId = activeGroupId
+                    )
+                    nearbyManager.send(endpointId, handoverMsg)
+                }
             }
         }
 
-        // 5. Start live Flow-based event observation & transmission for all shared trips
         startLiveEventSync(endpointId)
     }
 
-    /**
-     * Observes the Room database Flow for new SyncEvents in real time across ALL shared trips,
-     * transmitting unacknowledged events to the peer with echo prevention and retry fallback.
-     */
+    fun sendWebRtcHandover(roomId: String, hostUid: String) {
+        val endpointId = lastConnectedEndpointId ?: return
+        if (activeGroupId.isEmpty() || activeGroupId == "pending") return
+        val handoverMsg = syncProtocol.createWebRtcHandoverMessage(
+            roomId = roomId,
+            hostUid = hostUid,
+            groupId = activeGroupId
+        )
+        nearbyManager.send(endpointId, handoverMsg)
+    }
+
     private fun startLiveEventSync(endpointId: String) {
         liveSyncJob?.cancel()
         liveSyncJob = sessionScope.launch {
@@ -210,28 +212,28 @@ class SyncSession(
                     val unackedEventsFlow = combine(localEventsFlow, acknowledgedEventIds) { events, ackedIds ->
                         events.filter { event -> event.eventId !in ackedIds }
                     }
-                    
+
                     val stateFlow = unackedEventsFlow.stateIn(this, SharingStarted.Eagerly, emptyList())
-                    
+
                     var retryCount = 0
                     var lastSentIds = emptySet<String>()
-                    
+
                     while (isActive) {
                         val currentUnacked = stateFlow.first { it.isNotEmpty() }
                         val currentIds = currentUnacked.map { it.eventId }.toSet()
-                        
+
                         if (currentIds != lastSentIds) {
                             retryCount = 0
                             lastSentIds = currentIds
                         }
-                        
+
                         val batchMsg = syncProtocol.createLiveEventBatchMessage(gId, currentUnacked)
                         val sent = nearbyManager.send(endpointId, batchMsg)
-                        
+
                         if (sent) {
                             val backoff = if (retryCount < 5) 3000L else 10000L
                             retryCount++
-                            
+
                             withTimeoutOrNull(backoff) {
                                 stateFlow.first { events ->
                                     val newIds = events.map { it.eventId }.toSet()
@@ -260,9 +262,6 @@ class SyncSession(
         }
     }
 
-    /**
-     * Sends an on-demand request for payment details to the connected peer and tracks correlation ID.
-     */
     fun requestPaymentInfo(
         targetPayeeUserId: String,
         amountRupees: Double
@@ -286,9 +285,6 @@ class SyncSession(
         pendingTargetPayeeUserId = null
     }
 
-    /**
-     * Validates incoming payment info response correlation (requestId and payeeUserId match).
-     */
     private fun validateAndProcessPaymentResponse(response: PaymentInfoResponsePayload): Boolean {
         if (pendingPaymentRequestId != null && response.requestId != pendingPaymentRequestId) {
             return false

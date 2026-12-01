@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
  */
 object LocalRepository {
     private var dao: ExpenseDao? = null
+    private var appContext: android.content.Context? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val gson = Gson()
 
@@ -28,6 +29,11 @@ object LocalRepository {
     private var _profileFlow: StateFlow<Profile>? = null
     val profile: StateFlow<Profile>
         get() = _profileFlow ?: throw IllegalStateException("LocalRepository must be initialized")
+
+    fun initialize(context: android.content.Context, expenseDao: ExpenseDao) {
+        appContext = context.applicationContext
+        initialize(expenseDao)
+    }
 
     fun initialize(expenseDao: ExpenseDao) {
         dao = expenseDao
@@ -87,6 +93,9 @@ object LocalRepository {
     }
 
     fun deleteTrip(group: Group) {
+        appContext?.let { ctx ->
+            com.example.divide.sync.WebRtcPreferences.clearSessionForGroup(ctx, group.id)
+        }
         scope.launch {
             val syncEvent = SyncEvent(
                 groupId = group.id,

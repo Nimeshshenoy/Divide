@@ -319,4 +319,23 @@ class SyncProtocol(
             payload = gson.toJson(batch)
         )
     }
+
+    /**
+     * Bundles WebRTC signaling room details to handover internet sync capability to a connected peer.
+     */
+    fun createWebRtcHandoverMessage(
+        roomId: String,
+        hostUid: String,
+        groupId: String
+    ): NetworkMessage {
+        val payload = WebRtcHandoverPayload(
+            roomId = roomId,
+            hostUid = hostUid,
+            groupId = groupId
+        )
+        return NetworkMessage(
+            type = MessageType.WEBRTC_HANDOVER,
+            payload = gson.toJson(payload)
+        )
+    }
 }

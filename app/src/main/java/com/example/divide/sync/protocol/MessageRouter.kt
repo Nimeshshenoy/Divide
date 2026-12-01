@@ -21,7 +21,8 @@ class MessageRouter(
     private val onEventsReceived: ((List<String>) -> Unit)? = null,
     private val onPeerKnownEventIdsReceived: ((groupId: String, eventIds: List<String>) -> Unit)? = null,
     private val onAllTripIdsReceived: (suspend (AllTripIdsPayload) -> NetworkMessage?)? = null,
-    private val onRequestMissingTripsReceived: (suspend (RequestMissingTripsPayload) -> Unit)? = null
+    private val onRequestMissingTripsReceived: (suspend (RequestMissingTripsPayload) -> Unit)? = null,
+    private val onWebRtcHandoverReceived: ((WebRtcHandoverPayload) -> Unit)? = null
 ) {
 
     private val gson = Gson()
@@ -226,6 +227,14 @@ class MessageRouter(
                 onPaymentInfoResponseReceived?.invoke(response)
 
                 // No immediate network reply required
+                null
+            }
+
+            MessageType.WEBRTC_HANDOVER -> {
+                val handover = gson.fromJson(message.payload, WebRtcHandoverPayload::class.java)
+                if (resolveGroupId(handover.groupId)) {
+                    onWebRtcHandoverReceived?.invoke(handover)
+                }
                 null
             }
 

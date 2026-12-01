@@ -328,6 +328,12 @@ fun AddExpenseScreen(
                     TextButton(onClick = onBack) { Text("Back") }
                 },
                 actions = {
+                    val hasWebRtcSession = webRtcRoomId != null
+                    InternetSyncGlobeIcon(
+                        syncState = syncState,
+                        hasWebRtcSession = hasWebRtcSession
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
                     val indicatorColor = when (syncState) {
                         SyncState.CONNECTED -> Color.Green
                         SyncState.DISCONNECTED -> Color(0xFFFFA000)

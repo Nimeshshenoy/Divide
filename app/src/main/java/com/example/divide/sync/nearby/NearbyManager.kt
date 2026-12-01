@@ -11,7 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 class NearbyManager(
-    private val context: Context,
+    val context: Context,
     private val localEndpointName: String,
     private val onMessageReceived:
         suspend (endpointId: String, message: NetworkMessage) -> Unit,

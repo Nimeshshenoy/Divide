@@ -111,6 +111,16 @@ data class RequestMissingTripsPayload(
     val missingTripIds: List<String>
 )
 
+/**
+ * Transmits WebRTC room signaling details from Host to Guest over Nearby Connections
+ * so devices can seamlessly handover sync to the Internet.
+ */
+data class WebRtcHandoverPayload(
+    val roomId: String,
+    val hostUid: String,
+    val groupId: String
+)
+
 object MessageType {
     const val HELLO = "HELLO"
     const val PARTICIPANT = "PARTICIPANT"
@@ -122,4 +132,5 @@ object MessageType {
     const val REQUEST_MISSING_TRIPS = "REQUEST_MISSING_TRIPS"
     const val REQUEST_PAYMENT_INFO = "REQUEST_PAYMENT_INFO"
     const val PAYMENT_INFO_RESPONSE = "PAYMENT_INFO_RESPONSE"
+    const val WEBRTC_HANDOVER = "WEBRTC_HANDOVER"
 }

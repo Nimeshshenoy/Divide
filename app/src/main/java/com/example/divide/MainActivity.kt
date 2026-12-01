@@ -76,7 +76,7 @@ class MainActivity : ComponentActivity() {
 
         // Initialize the database and repository
         val database = ExpenseDatabase.getDatabase(this)
-        LocalRepository.initialize(database.expenseDao())
+        LocalRepository.initialize(this, database.expenseDao())
 
         // Register lifecycle observer for auto-reconnection on app foreground return
         this.lifecycle.addObserver(object : DefaultLifecycleObserver {

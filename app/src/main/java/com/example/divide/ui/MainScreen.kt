@@ -76,6 +76,7 @@ fun MainScreen(
 
     // Observe Sync ViewModel State for Live Payment Info Requests
     val syncState = syncViewModel?.syncState?.collectAsState()?.value ?: SyncState.IDLE
+    val webRtcRoomId = syncViewModel?.webRtcRoomId?.collectAsState()?.value
     val discoveredUsers = syncViewModel?.discoveredUsers?.collectAsState()?.value ?: emptyList()
     val connectedParticipant = syncViewModel?.connectedParticipant?.collectAsState()?.value
     val paymentInfoState = syncViewModel?.paymentInfoState?.collectAsState()?.value ?: PaymentInfoState.Idle
@@ -154,6 +155,12 @@ fun MainScreen(
             TopAppBar(
                 title = { Text("Divide") },
                 actions = {
+                    val hasWebRtcSession = webRtcRoomId != null
+                    InternetSyncGlobeIcon(
+                        syncState = syncState,
+                        hasWebRtcSession = hasWebRtcSession
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
                     val indicatorColor = when (syncState) {
                         SyncState.CONNECTED -> EmeraldPrimary
                         SyncState.DISCONNECTED -> Color(0xFFFFA000)
